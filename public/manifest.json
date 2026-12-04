@@ -1,7 +1,7 @@
 {
   "name": "Keldra",
   "short_name": "Keldra",
-  "start_url": "/dashboard",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#faf7fc",
   "theme_color": "#8a3dd6",
