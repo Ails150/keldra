@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { generateInviteLink, sendInviteEmail } from "@/lib/auth/invite-link";
+import { recordMembership } from "@/lib/workspace/membership";
 
 const ROLES = ["org_admin", "manager", "viewer", "field", "member"];
 
@@ -88,6 +89,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const { data: before } = await admin
+    .from("users")
+    .select("org_id, role")
+    .eq("id", userId)
+    .maybeSingle<{ org_id: string | null; role: string | null }>();
+
   const { error: profileError } = await admin.from("users").upsert(
     { id: userId, org_id: state.profile.org_id, role, full_name: name || null },
     { onConflict: "id" },
@@ -99,7 +106,39 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  // Record before sending: an invite that can't be recorded is not sent.
+  const by = state.profile.full_name || state.email || "Keldra user";
+  try {
+    await recordMembership(admin, {
+      orgId: state.profile.org_id,
+      event: before?.org_id === state.profile.org_id && before?.role && before.role !== role ? "role_changed" : "added",
+      userId,
+      email,
+      fromRole: before?.role ?? null,
+      toRole: role,
+      fromOrgId: before?.org_id ?? null,
+      doneByUser: state.profile.id,
+      doneByName: by,
+      method: "direct invite",
+      note: name ? `Name: ${name}` : null,
+    });
+  } catch (err) {
+    return NextResponse.json({ error: (err as Error).message }, { status: 500 });
+  }
+
   const sent = await sendInviteEmail(email, link, state.profile.org_name ?? "your organisation");
+  if (sent) {
+    await recordMembership(admin, {
+      orgId: state.profile.org_id,
+      event: "invited",
+      userId,
+      email,
+      toRole: role,
+      doneByUser: state.profile.id,
+      doneByName: by,
+      method: "direct invite",
+    }).catch((e) => console.error("[invites/direct] history:", (e as Error).message));
+  }
   return NextResponse.json({
     ok: true,
     message: sent ? `Invite sent to ${email}.` : "Invite created (email sender not configured).",

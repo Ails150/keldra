@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
 import { PRIVACY_POLICY_VERSION } from "@/lib/privacy/policy";
 import { initSelfServeWorkspace } from "@/lib/workspace/self-serve";
+import { recordMembership } from "@/lib/workspace/membership";
 
 // Coarsen the caller's IP before it is stored with a consent record: /24 for
 // IPv4, /48 for IPv6. Enough to evidence where consent came from, not enough to
@@ -170,6 +171,26 @@ export async function POST(request: NextRequest) {
       { error: "Couldn't finish setting up your account. Please try again." },
       { status: 500 },
     );
+  }
+
+  // 3b. Membership history. Not recorded → not created (roll back).
+  try {
+    await recordMembership(admin, {
+      orgId: org.id,
+      event: "added",
+      userId: user.id,
+      email,
+      toRole: "org_admin",
+      doneByUser: user.id,
+      doneByName: fullName || email,
+      method: "sign-up",
+      note: "Created the workspace",
+    });
+  } catch {
+    await admin.from("users").delete().eq("id", user.id);
+    await admin.from("organisations").delete().eq("id", org.id);
+    await admin.auth.admin.deleteUser(user.id);
+    return NextResponse.json({ error: "Couldn't finish setting up your account. Please try again." }, { status: 500 });
   }
 
   // 4. Consent record. Written with the service role so it cannot be forged or

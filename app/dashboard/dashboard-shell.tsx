@@ -111,9 +111,17 @@ export default function DashboardShell({
   canInvite = false,
   canWrite = true,
   dbDashboard,
+  userName = null,
+  realWorkspace = false,
+  programmeCount = 0,
 }: {
   userEmail: string;
   orgBadge?: string | null;
+  // The signed-in person's name, shown in the header (email as the tooltip).
+  userName?: string | null;
+  // A real customer workspace: no sample data or CSV wizard on the empty state.
+  realWorkspace?: boolean;
+  programmeCount?: number;
   // When present, the dashboard renders from the org's DB rows (built server-
   // side) instead of the synthetic demo seed.
   dbDashboard?: LoadedDashboard;
@@ -367,11 +375,18 @@ export default function DashboardShell({
 
   if (project === null) {
     return (
-      <EmptyState userEmail={userEmail} orgBadge={orgBadge} canInvite={canInvite} />
+      <EmptyState
+        userEmail={userEmail}
+        orgBadge={orgBadge}
+        canInvite={canInvite}
+        userName={userName}
+        realWorkspace={realWorkspace}
+        programmeCount={programmeCount}
+      />
     );
   }
 
-  const userInitial = userEmail ? userEmail[0].toUpperCase() : "U";
+  const userInitial = (userName || userEmail || "U").trim()[0].toUpperCase();
   const active = viewingAs ?? project.viewingAs;
   const activeColour = deriveOrgColour(active.orgName);
 
@@ -445,10 +460,10 @@ export default function DashboardShell({
                 {orgBadge}
               </span>
             )}
-            <span className="hidden md:inline text-xs text-ink-mid">{userEmail}</span>
+            <span className="hidden md:inline text-xs text-ink-mid" title={userEmail}>{userName || userEmail}</span>
             <div
               className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-paper font-semibold text-sm"
-              title={userEmail}
+              title={userName ? `${userName} · ${userEmail}` : userEmail}
             >
               {userInitial}
             </div>
@@ -703,10 +718,16 @@ function EmptyState({
   userEmail,
   orgBadge,
   canInvite,
+  userName,
+  realWorkspace,
+  programmeCount = 0,
 }: {
   userEmail: string;
   orgBadge?: string | null;
   canInvite?: boolean;
+  userName?: string | null;
+  realWorkspace?: boolean;
+  programmeCount?: number;
 }) {
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
@@ -754,11 +775,14 @@ function EmptyState({
               Team
             </Link>
           )}
-          <span className="text-sm text-ink-mid">{userEmail}</span>
+          <span className="text-sm text-ink-mid" title={userEmail}>{userName || userEmail}</span>
           <SignOutButton />
         </div>
       </header>
 
+      {realWorkspace ? (
+        <RealWorkspaceStart orgName={orgBadge ?? "your workspace"} userName={userName ?? null} programmeCount={programmeCount} />
+      ) : (
       <main className="flex flex-1 flex-col items-center justify-center px-6 py-16 text-center">
         <h1
           className="font-[family-name:var(--font-fraunces)] font-semibold text-ink"
@@ -824,7 +848,89 @@ function EmptyState({
           </div>
         )}
       </main>
-
+      )}
     </div>
+  );
+}
+
+// Real workspaces: one path, in order. Each step shows as done once it is.
+function RealWorkspaceStart({ orgName, userName, programmeCount }: { orgName: string; userName: string | null; programmeCount: number }) {
+  const { ws, error, reload } = useWorkspace(null);
+  const hasProject = !!ws?.project;
+  const hasProgramme = programmeCount > 0;
+  const unowned = ws?.blockers.filter((b) => !b.owner).length ?? 0;
+  const step = (n: number, done: boolean, active: boolean) =>
+    `flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${
+      done ? "bg-accent-deep text-paper" : active ? "border-2 border-accent-deep text-accent-deep" : "border border-paper-line text-ink-mid"
+    }`;
+  return (
+    <main className="mx-auto w-full max-w-xl flex-1 px-6 py-14">
+      <h1 className="font-[family-name:var(--font-fraunces)] font-semibold text-ink" style={{ fontSize: 36, lineHeight: 1.1 }}>
+        {userName ? `Welcome, ${userName.split(" ")[0]}` : "Welcome"}
+      </h1>
+      <p className="mt-2 text-base text-ink-mid">Three steps to get {orgName} running on Keldra.</p>
+      {error && <p className="mt-4 text-sm text-red-600">{error}</p>}
+      {!ws && !error && <p className="mt-6 text-sm text-ink-mid">Loading…</p>}
+      {ws && (
+        <ol className="mt-8 space-y-4">
+          <li className="rounded-2xl border border-paper-line bg-paper-card p-5">
+            <div className="flex items-start gap-4">
+              <span className={step(1, hasProject, !hasProject)}>{hasProject ? "✓" : "1"}</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-ink">Create your project</p>
+                {hasProject ? (
+                  <p className="mt-1 text-sm text-ink-mid">{ws.project!.name}</p>
+                ) : ws.canAdmin ? (
+                  <div className="mt-3">
+                    <CreateProject onCreated={reload} />
+                  </div>
+                ) : (
+                  <p className="mt-1 text-sm text-ink-mid">An org admin creates the project.</p>
+                )}
+              </div>
+            </div>
+          </li>
+          <li className="rounded-2xl border border-paper-line bg-paper-card p-5">
+            <div className="flex items-start gap-4">
+              <span className={step(2, hasProgramme, hasProject && !hasProgramme)}>{hasProgramme ? "✓" : "2"}</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-ink">Load your programme</p>
+                <p className="mt-1 text-sm text-ink-mid">
+                  {hasProgramme
+                    ? `${programmeCount.toLocaleString("en-GB")} activities loaded.`
+                    : "P6 XER, Excel or PDF. Activities, dates and baseline come straight in."}
+                </p>
+                {hasProject && (
+                  <Link href="/dashboard/programme" className="mt-3 inline-block text-sm font-semibold text-accent hover:text-accent-deep">
+                    {hasProgramme ? "Open programme →" : "Load your programme →"}
+                  </Link>
+                )}
+              </div>
+            </div>
+          </li>
+          <li className="rounded-2xl border border-paper-line bg-paper-card p-5">
+            <div className="flex items-start gap-4">
+              <span className={step(3, false, hasProject && hasProgramme)}>3</span>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-ink">Open site inbox</p>
+                <p className="mt-1 text-sm text-ink-mid">
+                  {ws.blockers.length} open blocker{ws.blockers.length === 1 ? "" : "s"} · {unowned} without an owner · {ws.unfiled.length} unfiled
+                  {ws.address ? ` · forward site summaries to ${ws.address}` : ""}
+                </p>
+                <Link href="/dashboard/site-inbox" className="mt-3 inline-block text-sm font-semibold text-accent hover:text-accent-deep">
+                  Open site inbox →
+                </Link>
+              </div>
+            </div>
+          </li>
+        </ol>
+      )}
+      <Link
+        href="/field"
+        className="mt-8 flex min-h-[48px] items-center justify-center rounded-2xl border-2 border-paper-line text-sm font-semibold text-ink md:hidden"
+      >
+        Phone view
+      </Link>
+    </main>
   );
 }

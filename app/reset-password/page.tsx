@@ -114,6 +114,9 @@ export default function SetPasswordPage() {
       return;
     }
 
+    // An invited person's first password: record "accepted" (once).
+    await fetch("/api/membership/accepted", { method: "POST" }).catch(() => {});
+
     // Land in their workspace by role (field → capture, else dashboard).
     let role: string | null = null;
     try {

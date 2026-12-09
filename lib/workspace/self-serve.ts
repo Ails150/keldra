@@ -103,3 +103,13 @@ export async function setupNeeded(admin: Admin, orgId: string): Promise<boolean>
   const cfg = (await getOrgConfig(admin, orgId)) as SelfServeConfig;
   return cfg.self_serve === true && cfg.setup?.completed !== true;
 }
+
+// A real customer workspace (as opposed to a demo / sample org): it has its own
+// forwarding address, or was created through self-serve sign-up. Real
+// workspaces never offer "Start with sample data" or the CSV onboarding wizard.
+export async function isRealWorkspace(admin: Admin, orgId: string): Promise<boolean> {
+  const { data } = await admin.from("organisations").select("inbound_alias").eq("id", orgId).maybeSingle<{ inbound_alias: string | null }>();
+  if (data?.inbound_alias) return true;
+  const cfg = (await getOrgConfig(admin, orgId)) as SelfServeConfig;
+  return cfg.self_serve === true;
+}

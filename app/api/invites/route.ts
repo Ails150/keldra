@@ -3,6 +3,7 @@ import { randomBytes } from "crypto";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { recordMembership } from "@/lib/workspace/membership";
 import { isInviteLinkRole } from "@/lib/auth/invite-roles";
 
 // List the current org's invite links (admins only). RLS is the real gate; the
@@ -88,6 +89,21 @@ export async function POST(request: NextRequest) {
       { error: error?.message ?? "Couldn't create the invite." },
       { status: 500 },
     );
+  }
+  try {
+    await recordMembership(admin, {
+      orgId: state.profile.org_id,
+      event: "invite_link_created",
+      toRole: role,
+      doneByUser: state.profile.id,
+      doneByName: state.profile.full_name || state.email || "Keldra user",
+      method: "invite link",
+      note: `${maxUses ? `${maxUses} use${maxUses === 1 ? "" : "s"}` : "unlimited uses"}, ${expiresAt ? `expires ${expiresAt.slice(0, 10)}` : "no expiry"}`,
+    });
+  } catch (e) {
+    // Unrecorded → withdraw the link.
+    await admin.from("org_invite_links").delete().eq("id", (data as { id: string }).id).eq("org_id", state.profile.org_id);
+    return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }
   return NextResponse.json({ invite: data });
 }

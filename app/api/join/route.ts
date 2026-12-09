@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
+import { recordMembership } from "@/lib/workspace/membership";
 import { isInviteLinkRole } from "@/lib/auth/invite-roles";
 
 // Accept a token invite: validate the token, create the auth user (email
@@ -124,6 +125,26 @@ export async function POST(request: NextRequest) {
       { error: "Couldn't finish joining. Please try again." },
       { status: 500 },
     );
+  }
+
+  // 4. Record it. Not recorded → not joined (roll back).
+  try {
+    await recordMembership(admin, {
+      orgId: claim.org_id,
+      event: "added",
+      userId: user.id,
+      email,
+      toRole: claim.role,
+      doneByUser: user.id,
+      doneByName: fullName || email,
+      method: "invite link",
+      note: "Joined with an invite link",
+    });
+  } catch {
+    await admin.from("users").delete().eq("id", user.id);
+    await admin.auth.admin.deleteUser(user.id);
+    await refund(admin, token);
+    return NextResponse.json({ error: "Couldn't finish joining. Please try again." }, { status: 500 });
   }
 
   return NextResponse.json({ ok: true, needsConfirmation: true });

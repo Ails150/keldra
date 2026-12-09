@@ -7,8 +7,16 @@ import DashboardShell from "./dashboard-shell";
 import { getSessionState, isAdminRole, isFieldRole, canWrite } from "@/lib/auth/profile";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
-import { setupNeeded } from "@/lib/workspace/self-serve";
+import { isRealWorkspace, setupNeeded } from "@/lib/workspace/self-serve";
+import type { Metadata } from "next";
 import { loadOrgDashboard, type OrgDashboard } from "@/lib/org/dashboard-data";
+
+// Tab title: the workspace's name (e.g. "MKE Energy · Keldra").
+export async function generateMetadata(): Promise<Metadata> {
+  const state = await getSessionState();
+  if (state.status === "ready" && state.profile.org_name) return { title: `${state.profile.org_name} · Keldra` };
+  return {};
+}
 
 export default async function Dashboard() {
   const state = await getSessionState();
@@ -37,8 +45,28 @@ export default async function Dashboard() {
       }
     }
 
+    // A real customer workspace gets one setup path (project → programme →
+    // site inbox) instead of "Start with sample data" and the CSV wizard.
+    let realWorkspace = false;
+    let programmeCount = 0;
+    if (profile.org_id && !isSuper) {
+      const admin = createAdminClient();
+      realWorkspace = await isRealWorkspace(admin, profile.org_id);
+      if (realWorkspace) {
+        const { count } = await admin
+          .from("programme_tasks")
+          .select("id", { count: "exact", head: true })
+          .eq("org_id", profile.org_id)
+          .is("removed_at", null);
+        programmeCount = count ?? 0;
+      }
+    }
+
     const common = {
       userEmail: email,
+      userName: profile.full_name,
+      realWorkspace,
+      programmeCount,
       orgBadge: profile.org_name ?? (isSuper ? "All orgs · superadmin" : null),
       canInvite: isAdminRole(profile.role),
       canWrite: canWrite(profile.role),

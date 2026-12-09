@@ -41,7 +41,8 @@ dependency order. Where two files share a date, the dependency is noted.
 | 27 | `supabase-scopey-refs.sql` | `site_events.source_ref` + index, `site_summaries.matched_count`: an event seen in an earlier summary (same Scopey reference) is matched, not duplicated | yes |
 | 28 | `supabase-programme.sql` | programme import + daily progress: `projects.programme_settings`; `programme_imports`, `programme_calendars`, `programme_tasks`, `programme_links`, `task_progress` (append-only); `import_programme()` (service role only); no existing rows changed | yes |
 | 29 | `supabase-programme-baseline.sql` | `import_programme()` uses the file's own baseline columns (e.g. P6 "BL Project Start/Finish") when present; replaces the function only, no rows changed | yes |
-| 30 | `supabase-membership-history.sql` | `membership_events`: append-only history of who was added to which workspace, role, by whom, when; no existing rows changed | **not yet** |
+| 30 | `supabase-membership-history.sql` | `membership_events`: append-only history of who was added to which workspace, role, by whom, when; no existing rows changed | yes |
+| 31 | `supabase-membership-events-v2.sql` | widens `membership_events.event` to: invited, accepted, added, role_changed, removed, suspended, reactivated, invite_cancelled, invite_link_created, invite_link_revoked, name_changed; no rows changed | **not yet** |
 
 Read-only checks, not migrations — run any time:
 

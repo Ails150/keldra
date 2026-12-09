@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createHash } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { recordMembership } from "@/lib/workspace/membership";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { PRIVACY_POLICY_VERSION } from "@/lib/privacy/policy";
 
@@ -230,6 +231,18 @@ async function sweep(
     .eq("org_id", orgId).eq("author_id", authUser.id).select("id");
   record("task_notes_authorship", notesErr);
   counts.task_notes_authorship = notes?.length ?? 0;
+
+  // Membership history: record the removal WITHOUT personal details, and strip
+  // name/email from this person's earlier history rows (GDPR erasure).
+  try {
+    await recordMembership(admin, {
+      orgId, event: "removed", userId: authUser.id, email: null,
+      doneByName: "Privacy erasure", method: "privacy erasure", note: "Personal details erased on request",
+    });
+  } catch (e) {
+    errors.membership_history = (e as Error).message;
+  }
+  await admin.from("membership_events").delete().eq("user_id", authUser.id).neq("event", "removed");
 
   const { data: profDel, error: profErr } = await admin.from("users")
     .delete().eq("id", authUser.id).eq("org_id", orgId).select("id");

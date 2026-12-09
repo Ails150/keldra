@@ -5,7 +5,8 @@ import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { seedSampleData } from "@/lib/org/sample-seed";
 import { getOrgConfig } from "@/lib/blockers/live";
-import type { SelfServeConfig } from "@/lib/workspace/self-serve";
+import { isRealWorkspace, type SelfServeConfig } from "@/lib/workspace/self-serve";
+import { recordMembership } from "@/lib/workspace/membership";
 import { withSignoffHtml } from "@/lib/email/signoff";
 
 // Onboarding completion for an AUTHENTICATED org admin: create the project +
@@ -28,6 +29,12 @@ export async function POST(request: NextRequest) {
   }
 
   const admin = createAdminClient();
+
+  // The CSV wizard (and its sample task set) is for demos, never a real
+  // customer workspace (one with a forwarding address, or self-serve).
+  if (await isRealWorkspace(admin, orgId)) {
+    return NextResponse.json({ error: "The onboarding wizard isn't used in a live workspace." }, { status: 403 });
+  }
 
   // Project name from the wizard, if a default one was created by the template.
   const projectName = (body.projectName ?? "").trim();
@@ -64,8 +71,17 @@ export async function POST(request: NextRequest) {
       max_uses: 1,
     });
     if (error) continue;
+    const by = state.profile.full_name || state.email || "Keldra user";
+    try {
+      await recordMembership(admin, { orgId, event: "invite_link_created", email: inv.email, toRole: role, doneByUser: state.profile.id, doneByName: by, method: "onboarding wizard", note: "Single-use invite link" });
+    } catch {
+      continue; // unrecorded → not sent
+    }
     const link = `${origin}/join/${token}`;
-    if (await emailInvite(inv.email!, orgName, link)) invitesSent++;
+    if (await emailInvite(inv.email!, orgName, link)) {
+      invitesSent++;
+      await recordMembership(admin, { orgId, event: "invited", email: inv.email, toRole: role, doneByUser: state.profile.id, doneByName: by, method: "onboarding wizard" }).catch(() => {});
+    }
   }
 
   return NextResponse.json({

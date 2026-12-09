@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { recordMembership, type MembershipEvent, type MembershipRecord } from "@/lib/workspace/membership";
 import { generateInviteLink, sendInviteEmail } from "@/lib/auth/invite-link";
 
 const ROLES = ["org_admin", "manager", "viewer", "field", "member"];
@@ -136,11 +137,30 @@ export async function POST(request: NextRequest) {
   const origin = new URL(request.url).origin;
   const orgName = state.profile.org_name ?? "your organisation";
 
+  // Every change below is written to membership_events FIRST; if that fails,
+  // the change is not made.
+  const by = state.profile.full_name || state.email || "Keldra user";
+  const record = (event: MembershipEvent, extra: Partial<MembershipRecord> = {}) =>
+    recordMembership(admin, {
+      orgId,
+      event,
+      userId,
+      email,
+      fromRole: target.role,
+      doneByUser: state.profile.id,
+      doneByName: by,
+      method: "team page",
+      ...extra,
+    });
+  const unrecorded = (err: unknown) =>
+    NextResponse.json({ error: (err as Error).message }, { status: 500 });
+
   switch (action) {
     case "resend": {
       try {
         const { link } = await generateInviteLink(admin, email, `${origin}/reset-password`);
         const sent = await sendInviteEmail(email, link, orgName);
+        if (sent) await record("invited", { toRole: target.role, note: "Invite resent" }).catch((e) => console.error("[team] history:", (e as Error).message));
         return NextResponse.json({
           ok: true,
           message: sent
@@ -154,18 +174,21 @@ export async function POST(request: NextRequest) {
     case "cancel": {
       // Pending only — no history to preserve, so a hard delete is safe.
       if (!(await assertStillInOrg(admin, userId, orgId))) return crossOrg();
+      try { await record("invite_cancelled"); } catch (e) { return unrecorded(e); }
       const { error } = await admin.auth.admin.deleteUser(userId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true, message: "Invite cancelled." });
     }
     case "suspend": {
       if (!(await assertStillInOrg(admin, userId, orgId))) return crossOrg();
+      try { await record("suspended"); } catch (e) { return unrecorded(e); }
       const { error } = await admin.auth.admin.updateUserById(userId, { ban_duration: BAN_FOREVER });
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true, message: "Access suspended — history kept." });
     }
     case "reactivate": {
       if (!(await assertStillInOrg(admin, userId, orgId))) return crossOrg();
+      try { await record("reactivated"); } catch (e) { return unrecorded(e); }
       const { error } = await admin.auth.admin.updateUserById(userId, { ban_duration: "none" });
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true, message: "Access reactivated." });
@@ -174,6 +197,7 @@ export async function POST(request: NextRequest) {
       // Evidence product: revoke access (permanent ban) + drop the profile, but
       // KEEP auth.users so all history stays attributed. Never hard-delete.
       if (!(await assertStillInOrg(admin, userId, orgId))) return crossOrg();
+      try { await record("removed"); } catch (e) { return unrecorded(e); }
       await admin.auth.admin.updateUserById(userId, { ban_duration: BAN_FOREVER });
       const { error } = await admin.from("users").delete().eq("id", userId).eq("org_id", orgId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
@@ -186,6 +210,8 @@ export async function POST(request: NextRequest) {
       if (!ROLES.includes(body.role ?? "")) {
         return NextResponse.json({ error: "Unknown role." }, { status: 400 });
       }
+      if (body.role === target.role) return NextResponse.json({ ok: true, message: `Already ${body.role}.` });
+      try { await record("role_changed", { toRole: body.role }); } catch (e) { return unrecorded(e); }
       const { error } = await admin.from("users").update({ role: body.role }).eq("id", userId).eq("org_id", orgId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       return NextResponse.json({ ok: true, message: `Role changed to ${body.role}.` });

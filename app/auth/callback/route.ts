@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import type { EmailOtpType } from "@supabase/supabase-js";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { recordAcceptedOnce } from "@/lib/workspace/membership";
 
 // Establishes a session from an email link's token BEFORE redirecting. Handles
 // the PKCE `code` flow (signup confirmation) and the `token_hash` flow
@@ -55,6 +57,10 @@ export async function GET(request: NextRequest) {
     // which shows a plain "link expired" message if it can't recover a session.
     return NextResponse.redirect(`${url.origin}/reset-password`);
   }
+
+  // Someone who joined by invite confirming their email: record "accepted" once.
+  const { data: who } = await supabase.auth.getUser();
+  if (who.user) await recordAcceptedOnce(createAdminClient(), who.user.id);
 
   return response;
 }
