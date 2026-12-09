@@ -59,7 +59,7 @@ export type IngestInput = {
 
 export type IngestResult =
   | { status: "duplicate" }
-  | { status: "summary"; summaryId: string; blockers: number; progress: number }
+  | { status: "summary"; summaryId: string; blockers: number; progress: number; matched: number }
   | { status: "unfiled"; unfiledId: string | null; reason: string };
 
 export async function ingestOrgForward(admin: Admin, input: IngestInput): Promise<IngestResult> {
@@ -102,10 +102,34 @@ export async function ingestOrgForward(admin: Admin, input: IngestInput): Promis
 export async function processSummary(
   admin: Admin,
   s: { orgId: string; resendEmailId: string | null; fromEmail: string; subject: string; body: string },
-): Promise<{ status: "summary"; summaryId: string; blockers: number; progress: number }> {
+): Promise<{ status: "summary"; summaryId: string; blockers: number; progress: number; matched: number }> {
   const split = splitSiteSummary(s.subject, s.body);
-  const blockerEvents = split.events.filter((e) => e.kind === "blocker");
-  const progressEvents = split.events.filter((e) => e.kind === "progress");
+
+  // An event already seen in an earlier summary (same source reference, e.g.
+  // Scopey "D1B-E008") is matched, never duplicated. The one exception: an
+  // event first logged as progress that now reads as a blocker is upgraded in
+  // place (its existing row gets the blocker).
+  const refs = [...new Set(split.events.map((e) => e.ref).filter((r): r is string => !!r))];
+  const seen = new Map<string, { id: string; kind: string; blocker_id: string | null }>();
+  if (refs.length) {
+    const { data: prior } = await admin
+      .from("site_events")
+      .select("id, kind, blocker_id, source_ref, created_at")
+      .eq("org_id", s.orgId)
+      .in("source_ref", refs)
+      .order("created_at", { ascending: true });
+    for (const r of (prior ?? []) as { id: string; kind: string; blocker_id: string | null; source_ref: string }[]) {
+      if (!seen.has(r.source_ref)) seen.set(r.source_ref, r);
+    }
+  }
+  const fresh = split.events.filter((e) => !e.ref || !seen.has(e.ref));
+  const upgrades = split.events.filter((e) => {
+    const p = e.ref ? seen.get(e.ref) : undefined;
+    return !!p && e.kind === "blocker" && p.kind === "progress" && !p.blocker_id;
+  });
+  const matched = split.events.length - fresh.length - upgrades.length;
+  const blockerEvents = [...fresh.filter((e) => e.kind === "blocker"), ...upgrades];
+  const progressEvents = fresh.filter((e) => e.kind === "progress");
 
   const { data: summary, error } = await admin
     .from("site_summaries")
@@ -117,6 +141,7 @@ export async function processSummary(
       body_text: s.body.slice(0, 100_000),
       blocker_count: blockerEvents.length,
       progress_count: progressEvents.length,
+      matched_count: matched,
     })
     .select("id")
     .single<{ id: string }>();
@@ -127,7 +152,7 @@ export async function processSummary(
   // well inside the webhook's time limit. Each blocker's own event chain is
   // independent, so parallel creation keeps every chain intact.
   const blockerIdByIndex = new Map<number, string>();
-  const todo = split.events.map((ev, i) => ({ ev, i })).filter(({ ev }) => ev.kind === "blocker");
+  const todo = fresh.map((ev, i) => ({ ev, i })).filter(({ ev }) => ev.kind === "blocker");
   for (let k = 0; k < todo.length; k += 8) {
     await Promise.all(
       todo.slice(k, k + 8).map(async ({ ev, i }) => {
@@ -137,13 +162,29 @@ export async function processSummary(
           where: ev.location,
           source: "email",
           raisedBy,
-          eventPayload: { summary_id: summary.id, reason: ev.reason, section: ev.section, subject: s.subject || null },
+          eventPayload: { summary_id: summary.id, reason: ev.reason, section: ev.section, subject: s.subject || null, source_ref: ev.ref },
         });
         blockerIdByIndex.set(i, b.id);
       }),
     );
   }
-  const rows = split.events.map((ev, i) => ({
+  for (const ev of upgrades) {
+    const prior = seen.get(ev.ref as string)!;
+    const b = await createLiveBlocker(admin, {
+      orgId: s.orgId,
+      what: ev.text,
+      where: ev.location,
+      source: "email",
+      raisedBy,
+      eventPayload: { summary_id: summary.id, reason: ev.reason, section: ev.section, subject: s.subject || null, source_ref: ev.ref },
+    });
+    await admin
+      .from("site_events")
+      .update({ kind: "blocker", reason: ev.reason, blocker_id: b.id, body: ev.text })
+      .eq("id", prior.id)
+      .eq("org_id", s.orgId);
+  }
+  const rows = fresh.map((ev, i) => ({
     org_id: s.orgId,
     summary_id: summary.id,
     seq: i,
@@ -152,13 +193,14 @@ export async function processSummary(
     location: ev.location,
     section: ev.section,
     reason: ev.reason,
+    source_ref: ev.ref,
     blocker_id: blockerIdByIndex.get(i) ?? null,
   }));
   if (rows.length) {
     const { error: evErr } = await admin.from("site_events").insert(rows);
     if (evErr) throw new Error(`Couldn't store the summary's events: ${evErr.message}`);
   }
-  return { status: "summary", summaryId: summary.id, blockers: blockerEvents.length, progress: progressEvents.length };
+  return { status: "summary", summaryId: summary.id, blockers: blockerEvents.length, progress: progressEvents.length, matched };
 }
 
 async function unfile(admin: Admin, input: IngestInput, reason: string): Promise<IngestResult> {

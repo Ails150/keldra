@@ -14,6 +14,7 @@ type SetupState = {
   addressCopied: boolean;
   completed: boolean;
   selfServe: boolean;
+  allowedSenders: string[];
 };
 
 const input =
@@ -53,6 +54,7 @@ export default function StartClient({ firstName }: { firstName: string | null })
   const [areasText, setAreasText] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [areasSaved, setAreasSaved] = useState(false);
+  const [fromEmail, setFromEmail] = useState("");
 
   const load = useCallback(async () => {
     const res = await fetch("/api/setup", { cache: "no-store" });
@@ -160,6 +162,43 @@ export default function StartClient({ firstName }: { firstName: string | null })
             </p>
             <CopyAddress address={s.address} onCopied={() => !s.addressCopied && act("address_copied")} />
             <OutlookRuleSteps address={s.address} />
+            <div className="mt-4">
+              <label className="text-sm font-semibold text-ink" htmlFor="forward-from">
+                Which email will you forward from?
+              </label>
+              <p className="mt-0.5 text-xs text-ink-mid">
+                Mail to your address is only accepted from people you allow. Add the address your summaries come from or
+                you forward them from, even if it&apos;s on another domain.
+              </p>
+              <div className="mt-2 flex gap-2">
+                <input
+                  id="forward-from"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  value={fromEmail}
+                  onChange={(e) => setFromEmail(e.target.value)}
+                  placeholder="you@company.com"
+                  className={input}
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (await act("forward_from", { email: fromEmail })) setFromEmail("");
+                  }}
+                  disabled={busy === "forward_from" || !fromEmail.trim()}
+                  className="min-h-[44px] shrink-0 rounded-xl bg-ink px-4 text-sm font-medium text-paper disabled:opacity-50"
+                >
+                  {busy === "forward_from" ? "Adding…" : "Add"}
+                </button>
+              </div>
+              {s.allowedSenders.length > 0 && (
+                <p className="mt-2 text-xs text-ink-mid">
+                  Allowed now: <span className="font-mono text-ink">{s.allowedSenders.join(", ")}</span>. Change these any
+                  time in Settings.
+                </p>
+              )}
+            </div>
           </>
         ) : (
           <button

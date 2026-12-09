@@ -38,6 +38,7 @@ dependency order. Where two files share a date, the dependency is noted.
 | 24 | `supabase-site-inbox.sql` | `organisations.inbound_alias`, blocker owner/needed-by/type/photo fields, `site_summaries`, `site_events`, `inbound_unfiled`, `daily_summary_runs`, append-only `site_notes` + `blockers.source_note_id`; MKE Energy alias `mke`, owner emails + 7am summary OFF | see commit |
 | 25 | `supabase-invite-hardening.sql` | **security** — invite links only field/viewer/manager/org_admin (CHECK), client write grants + insert/update policies removed, `claim_org_invite` refuses other roles | **not yet** |
 | 26 | `supabase-self-serve.sql` | `projects.areas`; `make_inbound_alias(org, name)` (service role only) gives each NEW self-serve workspace a unique forwarding address; no existing rows changed | **not yet** |
+| 27 | `supabase-scopey-refs.sql` | `site_events.source_ref` + index, `site_summaries.matched_count`: an event seen in an earlier summary (same Scopey reference) is matched, not duplicated | **not yet** |
 
 Read-only checks, not migrations — run any time:
 

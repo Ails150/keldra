@@ -4,7 +4,7 @@ import { resolveWorkspace } from "@/lib/auth/workspace";
 import { getOrgConfig, cleanText } from "@/lib/blockers/live";
 import { REPLY_DOMAIN } from "@/lib/email/task-email";
 import { seedSampleData } from "@/lib/org/sample-seed";
-import { patchOrgConfig, type SelfServeConfig } from "@/lib/workspace/self-serve";
+import { cleanSenderEntry, patchOrgConfig, type SelfServeConfig } from "@/lib/workspace/self-serve";
 
 // First-run setup for a self-serve workspace (phone-first):
 //   1. name the project  (POST /api/projects)
@@ -32,6 +32,7 @@ async function state(admin: Admin, orgId: string) {
     addressCopied: cfg.setup?.address_copied === true,
     completed: cfg.setup?.completed === true,
     selfServe: cfg.self_serve === true,
+    allowedSenders: (cfg.site_inbox?.allowed_senders ?? []).map(String),
   };
 }
 
@@ -51,7 +52,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  let body: { action?: string; areas?: unknown; org?: string };
+  let body: { action?: string; areas?: unknown; email?: unknown; org?: string };
   try {
     body = await request.json();
   } catch {
@@ -76,6 +77,20 @@ export async function POST(request: NextRequest) {
       if (!proj) return NextResponse.json({ error: "Name your project first." }, { status: 400 });
       const { error } = await admin.from("projects").update({ areas }).eq("id", proj.id).eq("org_id", orgId);
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      break;
+    }
+    case "forward_from": {
+      // "Which email will you forward from?" — a full address only (a work
+      // address on another domain still gets in), added to allowed senders.
+      const raw = String(body.email ?? "").trim();
+      if (raw.startsWith("@")) return NextResponse.json({ error: "Enter the full email address you'll forward from." }, { status: 400 });
+      const r = cleanSenderEntry(raw);
+      if ("error" in r) return NextResponse.json({ error: r.error }, { status: 400 });
+      const err = await patchOrgConfig(admin, orgId, (c) => {
+        const list = (c.site_inbox?.allowed_senders ?? []).map(String);
+        return { ...c, site_inbox: { ...(c.site_inbox ?? {}), allowed_senders: list.includes(r.ok) ? list : [...list, r.ok] } };
+      });
+      if (err) return NextResponse.json({ error: err }, { status: 500 });
       break;
     }
     case "address_copied": {

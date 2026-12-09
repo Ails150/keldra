@@ -7,6 +7,9 @@ export type BlockerReason = "delay" | "issue" | "missing" | "reopened";
 
 export type SiteEvent = {
   kind: SiteEventKind;
+  // The source system's own reference (e.g. Scopey "D1B-E008"), used to match
+  // an event already seen in an earlier summary. null when there is none.
+  ref: string | null;
   text: string;
   location: string | null;
   section: string | null;
@@ -56,23 +59,42 @@ export function pickForwardBody(text: string | null | undefined, html: string | 
 }
 
 const FORWARD_MARKER =
-  /^\s*(-{2,}\s*forwarded message\s*-{2,}|begin forwarded message:?|-{2,}\s*original message\s*-{2,}|_{8,})\s*$/i;
-const HEADER_LINE = /^\s*(from|sent|date|to|cc|bcc|subject|reply-to)\s*:/i;
+  /^\s*(-{2,}\s*forwarded message\s*-{2,}|begin forwarded message:?|-{2,}\s*original message\s*-{2,}|_{8,}|-{10,})\s*$/i;
+// "From:", "*From:*" (Outlook plain text marks bold with asterisks), "> From:".
+const HEADER_LINE = /^\s*\*?(from|sent|date|to|cc|bcc|subject|reply-to)\*?\s*:/i;
+// External-sender banners that corporate mail adds to forwarded mail.
+const WARNING_START = /^\s*\*?(warning|caution|external( email| sender)?|notice)\*?\s*:/i;
 
 // Drop the forwarder's own note above the forward marker and the header block
 // under it, so only the original summary remains.
 export function stripForwardWrapper(body: string): string {
   const lines = body.replace(/\r\n?/g, "\n").replace(/ /g, " ").split("\n");
   let start = 0;
-  const marker = lines.findIndex((l) => FORWARD_MARKER.test(l));
-  if (marker >= 0) start = marker + 1;
+  // A forward of a forward has several markers: the original is after the LAST
+  // one that is followed by a header block.
+  for (let k = lines.length - 1; k >= 0; k--) {
+    if (!FORWARD_MARKER.test(lines[k])) continue;
+    const after = lines.slice(k + 1, k + 4).find((l) => l.trim() !== "");
+    if (after && HEADER_LINE.test(after)) {
+      start = k + 1;
+      break;
+    }
+    if (start === 0) start = k + 1;
+  }
   // Skip the header block (From:/Sent:/To:/Subject:) and blank lines after it.
   let i = start;
   while (i < lines.length && (lines[i].trim() === "" || HEADER_LINE.test(lines[i]))) i++;
   // Only treat it as a header block if we actually skipped a header line.
   const skippedHeader = lines.slice(start, i).some((l) => HEADER_LINE.test(l));
+  let from = skippedHeader ? i : start;
+  // Drop an external-sender warning paragraph right after the headers.
+  while (from < lines.length && lines[from].trim() === "") from++;
+  if (from < lines.length && WARNING_START.test(lines[from])) {
+    while (from < lines.length && lines[from].trim() !== "" && !/\.\s*$/.test(lines[from])) from++;
+    from++;
+  }
   return lines
-    .slice(skippedHeader ? i : start)
+    .slice(from)
     .map((l) => l.replace(/^\s*(>\s?)+/, ""))
     .join("\n");
 }
@@ -173,8 +195,148 @@ function cleanHeading(line: string): string {
   return line.trim().replace(/^#+\s*/, "").replace(/:\s*$/, "").trim();
 }
 
+// ---- Scopey ------------------------------------------------------------------
+// Scopey's daily summary lists each site event under its own reference
+// ("D1B-E014 Title", then a description, then "Added by <name> at <time>").
+// One reference = one event, with its title, description and author together.
+
+const SCOPEY_REF = /\b([A-Z0-9]{2,6}-E\d{2,5})\b/;
+const SCOPEY_ITEM = /^(?:(\d{1,2}\s+[A-Za-z]{3,9})\s*[—–-]\s*)?([A-Z0-9]{2,6}-E\d{2,5})\b\s*(.*)$/;
+const SCOPEY_STOP = /^\s*(open in scopey\b|you receive this\b|©|\(c\)\s*\d{4})|all rights reserved/i;
+const SCOPEY_HEADING =
+  /^\s*(today'?s site events(\s+progress)?|other events|yesterday(\s+progress)?|today|older events.*|progress|manpower|site diary.*|labour|plant|materials|equipment|deliveries|visitors|weather)\s*$/i;
+const RESOURCE_HEADING = /^(manpower|site diary.*|labour|plant|materials|equipment|deliveries|visitors|weather)$/i;
+const EMPTY_RECORD = /^\s*no [a-z ]{2,30} recorded\.?\s*$/i;
+const ADDED_BY = /^\s*added by\s+(.+?)\s+at\s+(\d{1,2}[:.]\d{2}\s*(?:am|pm)?)\s*$/i;
+const DIARY_DATE = /^\s*diary date\s*:\s*(.+?)\s*$/i;
+const PHOTO_NOISE = /\[image[^\]]*\]|^\s*[0-9a-f]{6,}(-[0-9a-f]{2,})+\)?\s*$/i;
+
+export function looksLikeScopey(subject: string, body: string): boolean {
+  return /scopey/i.test(`${subject}\n${body.slice(0, 8000)}`) && SCOPEY_REF.test(body);
+}
+
+type ScopeyItem = {
+  ref: string | null;
+  date: string | null;
+  title: string;
+  desc: string[];
+  addedBy: string | null;
+  diaryDate: string | null;
+  titleOpen: boolean;
+  section: string | null;
+};
+
+const unstar = (t: string) => t.replace(/\*/g, "").replace(/\s+/g, " ").trim();
+const parensOpen = (t: string) => (t.match(/\(/g)?.length ?? 0) > (t.match(/\)/g)?.length ?? 0);
+
+function scopeyEvent(it: ScopeyItem): SiteEvent | null {
+  let title = unstar(it.title);
+  let diary = it.diaryDate ? unstar(it.diaryDate) : null;
+  const inTitle = title.match(/\s*\(diary date:\s*([^)]+)\)\s*$/i);
+  if (inTitle) {
+    diary = diary ?? inTitle[1].trim();
+    title = title.slice(0, inTitle.index).trim();
+  }
+  const desc = unstar(it.desc.join(" "));
+  if (!it.ref && !title) return null;
+  const head = [it.ref, title].filter(Boolean).join(" ");
+  const when = [it.date, diary ? `diary date ${diary}` : null].filter(Boolean).join(", ");
+  let text = when ? `${head} (${when})` : head;
+  if (desc) text += ` — ${desc}`;
+  if (it.addedBy) text += `${/[.!?]$/.test(text) ? "" : "."} ${it.addedBy}.`;
+  const basis = `${title} ${desc}`;
+  const { kind, reason } = classify(basis, null);
+  // Only a location with a number in it ("Level 2", "AHU-03"): Scopey titles
+  // are prose, and "corridor TS" is not a place.
+  const loc = extractLocation(basis);
+  return { kind, reason, ref: it.ref, text: text.slice(0, MAX_EVENT_CHARS), section: it.section, location: loc && /\d/.test(loc) ? loc : null };
+}
+
+export function splitScopey(body: string): SiteEvent[] {
+  const lines = body.split("\n");
+  const events: SiteEvent[] = [];
+  let cur: ScopeyItem | null = null;
+  let section: string | null = null;
+  let resource = false;
+  let started = false;
+
+  const flush = () => {
+    if (cur) {
+      const ev = scopeyEvent(cur);
+      if (ev) events.push(ev);
+    }
+    cur = null;
+  };
+
+  for (const raw of lines) {
+    const t = raw.trim();
+    if (SCOPEY_STOP.test(t)) break;
+    if (!t) {
+      if (cur) (cur as ScopeyItem).titleOpen = parensOpen((cur as ScopeyItem).title);
+      continue;
+    }
+    const item = t.match(SCOPEY_ITEM);
+    if (item) {
+      flush();
+      started = true;
+      resource = false;
+      cur = { ref: item[2], date: item[1] ?? null, title: item[3] ?? "", desc: [], addedBy: null, diaryDate: null, titleOpen: true, section };
+      continue;
+    }
+    if (SCOPEY_HEADING.test(t)) {
+      flush();
+      section = unstar(t);
+      resource = RESOURCE_HEADING.test(section);
+      continue;
+    }
+    if (!started && !resource) continue; // counters, greeting, banner before the first event
+    if (resource) {
+      // Manpower / Labour / Plant / Materials: "No … recorded." says nothing.
+      if (!EMPTY_RECORD.test(t) && /[A-Za-z]{3,}/.test(t)) {
+        events.push({ ...classify(unstar(t), null), ref: null, text: `${section}: ${unstar(t)}`.slice(0, MAX_EVENT_CHARS), section, location: extractLocation(t) });
+      }
+      continue;
+    }
+    if (!cur) continue;
+    const c: ScopeyItem = cur;
+    const added = t.match(ADDED_BY);
+    if (added) {
+      c.addedBy = `Added by ${unstar(added[1])} at ${added[2].replace(/\s+/g, "")}`;
+      c.titleOpen = false;
+      continue;
+    }
+    const diary = t.match(DIARY_DATE);
+    if (diary) {
+      c.diaryDate = diary[1];
+      c.titleOpen = false;
+      continue;
+    }
+    if (PHOTO_NOISE.test(t)) continue;
+    if (c.titleOpen && (parensOpen(c.title) || /^[a-z(]/.test(t))) {
+      c.title += ` ${t}`;
+      continue;
+    }
+    c.titleOpen = false;
+    c.desc.push(t);
+  }
+  flush();
+
+  // One event per reference: a reference listed twice in one email is one event.
+  const seen = new Set<string>();
+  return events.filter((e) => {
+    const key = e.ref ?? e.text.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
 export function splitSiteSummary(subject: string, rawBody: string): SplitResult {
   const body = stripForwardWrapper(rawBody);
+  if (looksLikeScopey(subject, rawBody)) {
+    const events = splitScopey(body).slice(0, MAX_EVENTS);
+    return { events, looksLikeSummary: events.length > 0 };
+  }
   const lines = body.split("\n");
 
   const items: { text: string; section: string | null }[] = [];
@@ -208,7 +370,7 @@ export function splitSiteSummary(subject: string, rawBody: string): SplitResult 
       prevBlank = true;
       continue;
     }
-    if (NOISE.test(t) || META_KEY.test(t)) {
+    if (NOISE.test(t) || META_KEY.test(t) || EMPTY_RECORD.test(t)) {
       flush();
       prevBlank = false;
       continue;
@@ -246,7 +408,7 @@ export function splitSiteSummary(subject: string, rawBody: string): SplitResult 
     if (seen.has(key)) continue;
     seen.add(key);
     const { kind, reason } = classify(it.text, it.section);
-    events.push({ kind, reason, text: it.text, section: it.section, location: extractLocation(it.text) });
+    events.push({ kind, reason, ref: null, text: it.text, section: it.section, location: extractLocation(it.text) });
     if (events.length >= MAX_EVENTS) break;
   }
 
