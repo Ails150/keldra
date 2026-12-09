@@ -186,7 +186,7 @@ export default function OnboardingWizard({ userEmail }: { userEmail: string }) {
                   letterSpacing: "0.14em",
                 }}
               >
-                See · Solve · Scale
+                Key Evidence. Live Data. Real Accountability.
               </span>
             </div>
           </div>

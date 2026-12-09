@@ -34,10 +34,10 @@ export default async function Home() {
           </h1>
           <p
             className="mt-6 font-[family-name:var(--font-fraunces)] font-medium text-ink"
-            style={{ fontSize: 40, lineHeight: 1.1, letterSpacing: "-0.01em" }}
+            style={{ fontSize: 32, lineHeight: 1.15, letterSpacing: "-0.01em" }}
           >
-            See<span style={{ color: "var(--accent)" }}>.</span> Solve
-            <span style={{ color: "var(--accent)" }}>.</span> Scale
+            Key Evidence<span style={{ color: "var(--accent)" }}>.</span> Live Data
+            <span style={{ color: "var(--accent)" }}>.</span> Real Accountability
             <span style={{ color: "var(--accent)" }}>.</span>
           </p>
           <p

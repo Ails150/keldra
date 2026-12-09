@@ -415,7 +415,7 @@ export default function DashboardShell({
                   lineHeight: 1,
                 }}
               >
-                See · Solve · Scale
+                Key Evidence. Live Data. Real Accountability.
               </span>
             </div>
             <span className="hidden sm:inline text-ink-mid/60">·</span>

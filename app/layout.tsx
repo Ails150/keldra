@@ -18,7 +18,7 @@ const interTight = Inter_Tight({
 });
 
 export const metadata: Metadata = {
-  title: "Keldra · See. Solve. Scale.",
+  title: "Keldra · Key Evidence. Live Data. Real Accountability.",
   description:
     "The construction accountability layer. Built on 20 years of finding millions in data that nobody else could see.",
   manifest: "/manifest.json",
