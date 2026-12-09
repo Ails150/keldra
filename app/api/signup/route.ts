@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
 import { PRIVACY_POLICY_VERSION } from "@/lib/privacy/policy";
 import { initSelfServeWorkspace } from "@/lib/workspace/self-serve";
+import { resolveSignedUpUser } from "@/lib/auth/signed-up-user";
 import { recordMembership } from "@/lib/workspace/membership";
 
 // Coarsen the caller's IP before it is stored with a consent record: /24 for
@@ -112,30 +113,23 @@ export async function POST(request: NextRequest) {
     }
     return NextResponse.json({ error: signUpError.message }, { status: 400 });
   }
-  const user = signUpData.user;
-
-  // No user back, but no error either. In practice this means GoTrue accepted the
-  // account and then could not send the confirmation email (Supabase Auth has no
-  // working SMTP configured — see RUNBOOK "Auth email"). The auth row usually
-  // exists anyway, which would poison the address: the customer is told
-  // something went wrong, and every retry then hits "already registered".
-  //
-  // So: clean up the half-made account, and say what is actually wrong instead of
-  // blaming the customer's email.
-  if (!user) {
-    const { data: strandedId } = await admin.rpc("user_id_by_email", { p_email: email });
-    if (strandedId) {
-      await admin.auth.admin.deleteUser(strandedId as string);
-    }
-    console.error("[signup] no user returned — confirmation email almost certainly failed to send");
+  // signUp() returns no user when confirmation is on, although the account was
+  // made and the email sent: resolve it from the database. The address had no
+  // account a moment ago (checked above), so what we find is this sign-up's.
+  const resolved = await resolveSignedUpUser(admin, email, signUpData.user);
+  if (!resolved.ok || resolved.existing) {
+    console.error("[signup] account not found after signUp:", resolved.ok ? "pre-existing" : resolved.reason);
     return NextResponse.json(
       {
         error:
-          "We couldn't send your confirmation email, so the account wasn't created. This is our problem, not yours — please try again shortly.",
+          !resolved.ok && resolved.reason === "already_registered"
+            ? "That email is already registered. Try signing in, or use a different email."
+            : "We couldn't create your account. This is our problem, not yours — please try again shortly.",
       },
-      { status: 502 },
+      { status: !resolved.ok && resolved.reason === "already_registered" ? 409 : 502 },
     );
   }
+  const user = resolved.user;
 
   // 2. Organisation.
   const { data: org, error: orgError } = await admin

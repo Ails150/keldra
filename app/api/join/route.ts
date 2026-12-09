@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
 import { recordMembership } from "@/lib/workspace/membership";
 import { isInviteLinkRole } from "@/lib/auth/invite-roles";
+import { resolveSignedUpUser } from "@/lib/auth/signed-up-user";
 
 // Accept a token invite: validate the token, create the auth user (email
 // confirmation ON), map them into the invite's org with the invite's role, and
@@ -88,23 +89,33 @@ export async function POST(request: NextRequest) {
     },
   });
 
-  if (signUpError || !signUpData.user) {
+  if (signUpError) {
     await refund(admin, token);
-    return NextResponse.json(
-      { error: signUpError?.message ?? "Couldn't create your account." },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: signUpError.message || "Couldn't create your account." }, { status: 400 });
   }
-  const user = signUpData.user;
-  if (user.identities && user.identities.length === 0) {
+
+  // signUp() returns no user when confirmation is on: resolve it from the database.
+  const resolved = await resolveSignedUpUser(admin, email, signUpData.user);
+  if (!resolved.ok) {
     await refund(admin, token);
-    return NextResponse.json(
-      {
-        error:
-          "That email is already registered. Try signing in instead.",
-      },
-      { status: 409 },
-    );
+    return resolved.reason === "already_registered"
+      ? NextResponse.json({ error: "That email is already registered. Try signing in instead." }, { status: 409 })
+      : NextResponse.json({ error: "Couldn't create your account. Please try again." }, { status: 500 });
+  }
+  const user = resolved.user;
+
+  // An unconfirmed account from an earlier attempt can finish joining this
+  // workspace, but never one that already belongs to another workspace.
+  if (resolved.existing) {
+    const { data: prof } = await admin
+      .from("users")
+      .select("org_id, role")
+      .eq("id", user.id)
+      .maybeSingle<{ org_id: string | null; role: string | null }>();
+    if ((prof?.org_id && prof.org_id !== claim.org_id) || prof?.role === "superadmin") {
+      await refund(admin, token);
+      return NextResponse.json({ error: "That email is already registered. Try signing in instead." }, { status: 409 });
+    }
   }
 
   // 3. Map into the invite's org with the invite's role.
@@ -119,7 +130,7 @@ export async function POST(request: NextRequest) {
   );
 
   if (profileError) {
-    await admin.auth.admin.deleteUser(user.id);
+    if (!resolved.existing) await admin.auth.admin.deleteUser(user.id);
     await refund(admin, token);
     return NextResponse.json(
       { error: "Couldn't finish joining. Please try again." },
@@ -141,8 +152,12 @@ export async function POST(request: NextRequest) {
       note: "Joined with an invite link",
     });
   } catch {
-    await admin.from("users").delete().eq("id", user.id);
-    await admin.auth.admin.deleteUser(user.id);
+    if (resolved.existing) {
+      await admin.from("users").update({ org_id: null, role: "member" }).eq("id", user.id);
+    } else {
+      await admin.from("users").delete().eq("id", user.id);
+      await admin.auth.admin.deleteUser(user.id);
+    }
     await refund(admin, token);
     return NextResponse.json({ error: "Couldn't finish joining. Please try again." }, { status: 500 });
   }
