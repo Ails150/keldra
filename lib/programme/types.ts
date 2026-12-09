@@ -17,6 +17,8 @@ export type ProgTask = {
   calendarExt: string | null;
   plannedStart: string | null;
   plannedFinish: string | null;
+  baselineStart?: string | null; // from the file's own baseline columns, if it has them
+  baselineFinish?: string | null;
   actualStart: string | null;
   actualFinish: string | null;
   originalDurationDays: number | null;
@@ -43,6 +45,7 @@ export type ParsedProgramme = {
   tasks: ProgTask[];
   links: ProgLink[];
   warnings: string[];
+  hasBaseline?: boolean;
 };
 
 // How the sub that owns each task is found. Chosen on the first import and
@@ -60,6 +63,7 @@ export type ImportPayload = {
   fileName: string;
   dataDate: string | null;
   resetBaseline: boolean;
+  hasBaseline: boolean;
   calendars: ProgCalendar[];
   tasks: Omit<ProgTask, "wbsLevels">[];
   links: ProgLink[];

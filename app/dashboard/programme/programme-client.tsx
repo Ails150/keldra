@@ -87,7 +87,7 @@ export default function ProgrammeClient({ org }: { org: string | null }) {
 function Importer({ org, data, onDone }: { org: string | null; data: ProgrammeData; onDone: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<{ name: string; header: string[]; rows: Record<string, string>[] } | null>(null);
+  const [sheet, setSheet] = useState<{ name: string; header: string[]; rows: Record<string, string>[]; indents?: Record<string, number>[] } | null>(null);
   const [mapping, setMapping] = useState<ExcelMapping>({});
   const [parsed, setParsed] = useState<ParsedProgramme | null>(null);
   const [rule, setRule] = useState<SubRule>({ kind: "none" });
@@ -162,7 +162,7 @@ function Importer({ org, data, onDone }: { org: string | null; data: ProgrammeDa
     if (!sheet) return;
     if (!mapping.code || !mapping.name) return setErr("Pick the Activity ID and Activity name columns.");
     setErr(null);
-    ready(excelToProgramme(sheet.rows, mapping, sheet.name));
+    ready(excelToProgramme(sheet.rows, mapping, sheet.name, sheet.indents));
   };
 
   const effectiveRule: SubRule = rule.kind === "names" ? { kind: "names", names: namesText.split(/\n|,/).map((s) => s.trim()).filter(Boolean) } : rule;

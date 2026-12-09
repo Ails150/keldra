@@ -10,6 +10,8 @@ export const EXCEL_FIELDS = [
   { key: "name", label: "Activity name", required: true, guess: /(activity|task)\s*name|^name$|description|^activity$|^task$/i },
   { key: "start", label: "Start", required: false, guess: /^(planned\s*|baseline\s*|early\s*)?start(\s*date)?$/i },
   { key: "finish", label: "Finish", required: false, guess: /^(planned\s*|baseline\s*|early\s*)?(finish|end)(\s*date)?$/i },
+  { key: "baselineStart", label: "Baseline start", required: false, guess: /^(bl|baseline)\b.*start/i },
+  { key: "baselineFinish", label: "Baseline finish", required: false, guess: /^(bl|baseline)\b.*(finish|end)/i },
   { key: "actualStart", label: "Actual start", required: false, guess: /actual\s*start/i },
   { key: "actualFinish", label: "Actual finish", required: false, guess: /actual\s*(finish|end)/i },
   { key: "duration", label: "Duration (days)", required: false, guess: /^(original\s*|planned\s*)?dur(ation)?/i },
@@ -69,44 +71,86 @@ function parsePreds(raw: string, succ: string, codes: Set<string>, byRow: Map<st
   return out;
 }
 
+// P6 marks an actual date with an " A" suffix (and a constrained one with "*").
+const isActualText = (v: unknown) => typeof v === "string" && /\sA$/.test(v.trim());
+
+// `indents` (optional, from readSheet) gives each cell's leading spaces. P6
+// layouts exported to Excel show the WBS as indented heading rows: an ID cell
+// with no activity name. Those rows become the WBS path of the activities
+// under them instead of being loaded as activities.
 export function excelToProgramme(
   rows: Record<string, unknown>[],
   mapping: ExcelMapping,
   fileName: string,
+  indents?: Record<string, number>[],
 ): ParsedProgramme {
   const get = (r: Record<string, unknown>, k: ExcelFieldKey) => (mapping[k] ? r[mapping[k]!] : undefined);
+  const indentOf = (i: number) => (mapping.code ? indents?.[i]?.[mapping.code] ?? 0 : 0);
   const warnings: string[] = [];
   const tasks: ProgTask[] = [];
   const seen = new Set<string>();
   const byRow = new Map<string, string>();
+  const stack: { indent: number; name: string }[] = [];
+  let headings = 0;
+  let repeated = 0;
+  let hasBaseline = false;
   // A % column held as fractions (0.45) rather than whole numbers (45).
   const pctValues = rows.map((r) => numOrNull(get(r, "pct"))).filter((n): n is number => n !== null);
   const pctIsFraction = pctValues.length > 0 && pctValues.every((n) => n >= 0 && n <= 1) && pctValues.some((n) => n > 0 && n < 1);
-  for (const r of rows) {
+  rows.forEach((r, i) => {
     const code = String(get(r, "code") ?? "").trim();
-    if (!code || seen.has(code)) continue;
+    if (!code) return;
+    const indent = indentOf(i);
+    const name = String(get(r, "name") ?? "").trim();
+    if (mapping.name && !name) {
+      // WBS heading row.
+      headings++;
+      while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
+      stack.push({ indent, name: code });
+      return;
+    }
+    if (seen.has(code)) {
+      repeated++;
+      return;
+    }
     seen.add(code);
     const rowId = String(get(r, "rowId") ?? "").trim();
     if (rowId) byRow.set(rowId, code);
-    const start = toIsoDate(get(r, "start"));
-    const finish = toIsoDate(get(r, "finish"));
-    const aStart = toIsoDate(get(r, "actualStart"));
-    const aFinish = toIsoDate(get(r, "actualFinish"));
+    const rawStart = get(r, "start");
+    const rawFinish = get(r, "finish");
+    let start = toIsoDate(rawStart);
+    let finish = toIsoDate(rawFinish);
+    const aStart = toIsoDate(get(r, "actualStart")) ?? (isActualText(rawStart) ? start : null);
+    const aFinish = toIsoDate(get(r, "actualFinish")) ?? (isActualText(rawFinish) ? finish : null);
+    let blStart = toIsoDate(get(r, "baselineStart"));
+    let blFinish = toIsoDate(get(r, "baselineFinish"));
     let dur = numOrNull(get(r, "duration"));
+    // A milestone carries one date: use it for both ends.
+    if (dur === 0) {
+      start ??= finish;
+      finish ??= start;
+      blStart ??= blFinish;
+      blFinish ??= blStart;
+    }
+    if (blStart || blFinish) hasBaseline = true;
     if (dur === null && start && finish) dur = workingDaysBetween(start, finish);
     const pctRaw = numOrNull(get(r, "pct"));
     const pct = pctRaw === null ? (aFinish ? 100 : null) : pctIsFraction ? pctRaw * 100 : pctRaw;
     const wbs = String(get(r, "wbs") ?? "").trim();
-    const levels = wbs ? wbs.split(/\s*[/>|]\s*/).filter(Boolean) : [];
+    const levels = wbs
+      ? wbs.split(/\s*[/>|]\s*/).filter(Boolean)
+      : stack.filter((h) => h.indent < indent || !indents).map((h) => h.name);
     tasks.push({
       code,
-      name: String(get(r, "name") ?? code).trim() || code,
-      wbsPath: wbs || null,
+      name: name || code,
+      wbsPath: null,
       wbsLevels: levels,
       subCompany: String(get(r, "sub") ?? "").trim() || null,
       calendarExt: DEFAULT_CALENDAR.extId,
       plannedStart: start,
       plannedFinish: finish,
+      baselineStart: blStart,
+      baselineFinish: blFinish,
       actualStart: aStart,
       actualFinish: aFinish,
       originalDurationDays: dur,
@@ -121,7 +165,12 @@ export function excelToProgramme(
       unit: String(get(r, "unit") ?? "").trim() || null,
       activityCodes: {},
     });
+  });
+  // Drop leading WBS levels every activity shares (the layout / project name).
+  while (tasks.length && tasks.every((t) => t.wbsLevels.length > 1 && t.wbsLevels[0] === tasks[0].wbsLevels[0])) {
+    for (const t of tasks) t.wbsLevels = t.wbsLevels.slice(1);
   }
+  for (const t of tasks) t.wbsPath = t.wbsLevels.length ? t.wbsLevels.join(" / ") : null;
   const codes = new Set(tasks.map((t) => t.code));
   const links: ProgLink[] = [];
   if (mapping.predecessors) {
@@ -134,8 +183,9 @@ export function excelToProgramme(
   const undated = tasks.filter((t) => !t.plannedStart || !t.plannedFinish).length;
   if (undated) warnings.push(`${undated} activities have no start or finish date.`);
   if (!links.length) warnings.push("No logic links were found, so the knock-on to later tasks can't be worked out until links are added.");
-  if (rows.length > tasks.length) warnings.push(`${rows.length - tasks.length} rows had no activity ID or repeated one and were left out.`);
-  return { source: "excel", fileName, projectName: null, dataDate: null, calendars: [DEFAULT_CALENDAR], tasks, links, warnings };
+  if (repeated) warnings.push(`${repeated} rows repeated an activity ID already read and were left out.`);
+  if (headings) warnings.push(`${headings} WBS heading rows were read as grouping, not activities.`);
+  return { source: "excel", fileName, projectName: null, dataDate: null, calendars: [DEFAULT_CALENDAR], tasks, links, warnings, hasBaseline };
 }
 
 // ---------- PDF (via /api/extract-pdf) ----------
@@ -212,6 +262,7 @@ export function toPayload(p: ParsedProgramme, rule: SubRule, resetBaseline: bool
     fileName: p.fileName,
     dataDate: p.dataDate,
     resetBaseline,
+    hasBaseline: p.hasBaseline === true,
     calendars: p.calendars,
     links: p.links,
     tasks: p.tasks.map(({ wbsLevels: _levels, ...t }) => ({ ...t, subCompany: subFor({ ...t, wbsLevels: _levels }, rule) })),

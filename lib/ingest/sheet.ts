@@ -5,7 +5,9 @@ import Papa from "papaparse";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-export type Sheet = { header: string[]; rows: Record<string, string>[] };
+// indents: each cell's leading spaces (only cells that have some), so indented
+// WBS headings in a P6 layout export keep their level after trimming.
+export type Sheet = { header: string[]; rows: Record<string, string>[]; indents?: Record<string, number>[] };
 
 export async function readSheet(file: File): Promise<Sheet> {
   if (/\.csv$/i.test(file.name)) {
@@ -38,12 +40,22 @@ export async function readSheet(file: File): Promise<Sheet> {
     }
   }
   const header = (aoa[hi] ?? []).map((c) => String(c).trim());
-  const rows = aoa.slice(hi + 1).map((r) => {
+  const body = aoa.slice(hi + 1);
+  const rows = body.map((r) => {
     const o: Record<string, string> = {};
     header.forEach((h, j) => (o[h] = String(r[j] ?? "").trim()));
     return o;
   });
-  return { header, rows };
+  const indents = body.map((r) => {
+    const o: Record<string, number> = {};
+    header.forEach((h, j) => {
+      const v = String(r[j] ?? "");
+      const n = v.length - v.trimStart().length;
+      if (n > 0 && v.trim()) o[h] = n;
+    });
+    return o;
+  });
+  return { header, rows, indents };
 }
 
 // First ~4KB of a file as text — for XER token sniffing and PDF presence.
