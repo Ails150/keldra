@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { isInviteLinkRole } from "@/lib/auth/invite-roles";
 import { randomBytes } from "crypto";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -46,9 +47,7 @@ export async function POST(request: NextRequest) {
   const invites = (body.invites ?? []).filter((i) => i.email && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(i.email));
   let invitesSent = 0;
   for (const inv of invites) {
-    const role = ["org_admin", "manager", "viewer", "field", "member"].includes(inv.role ?? "")
-      ? (inv.role as string)
-      : "member";
+    const role = isInviteLinkRole(inv.role) ? inv.role : "viewer";
     const token = randomBytes(18).toString("base64url");
     const { error } = await admin.from("org_invite_links").insert({
       org_id: orgId,

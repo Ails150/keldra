@@ -59,6 +59,16 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const origin = new URL(request.url).origin;
 
+  // Refuse up front if the email already belongs to another org (or is a
+  // superadmin), so no link is even generated for them.
+  const { data: existingId } = await admin.rpc("user_id_by_email", { p_email: email });
+  if (existingId && (await belongsElsewhere(admin, existingId as string, state.profile.org_id))) {
+    return NextResponse.json(
+      { error: "That email already belongs to another organisation, so it can't be invited here." },
+      { status: 409 },
+    );
+  }
+
   // Generate a set-password link (creates the user if new) and link the profile
   // first, so it's correct before they click. Email is delivered via Resend (our
   // verified sender) for reliable delivery.
@@ -68,6 +78,14 @@ export async function POST(request: NextRequest) {
     ({ userId, link } = await generateInviteLink(admin, email, `${origin}/reset-password`));
   } catch (err) {
     return NextResponse.json({ error: (err as Error).message }, { status: 400 });
+  }
+
+  // Same check on the account the link was made for (covers a race).
+  if (await belongsElsewhere(admin, userId, state.profile.org_id)) {
+    return NextResponse.json(
+      { error: "That email already belongs to another organisation, so it can't be invited here." },
+      { status: 409 },
+    );
   }
 
   const { error: profileError } = await admin.from("users").upsert(
@@ -86,4 +104,19 @@ export async function POST(request: NextRequest) {
     ok: true,
     message: sent ? `Invite sent to ${email}.` : "Invite created (email sender not configured).",
   });
+}
+
+// True if this user is a superadmin or is already in an org other than ours.
+async function belongsElsewhere(
+  admin: ReturnType<typeof createAdminClient>,
+  userId: string,
+  myOrgId: string,
+): Promise<boolean> {
+  const { data } = await admin
+    .from("users")
+    .select("org_id, role")
+    .eq("id", userId)
+    .maybeSingle<{ org_id: string | null; role: string | null }>();
+  if (!data) return false;
+  return data.role === "superadmin" || (!!data.org_id && data.org_id !== myOrgId);
 }

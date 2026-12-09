@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
+import { isInviteLinkRole } from "@/lib/auth/invite-roles";
 
 // Accept a token invite: validate the token, create the auth user (email
 // confirmation ON), map them into the invite's org with the invite's role, and
@@ -59,6 +60,16 @@ export async function POST(request: NextRequest) {
   if (!claim) {
     return NextResponse.json(
       { error: "This invite link is invalid, expired, or fully used." },
+      { status: 410 },
+    );
+  }
+
+  // Refuse any role an invite link should never carry (superadmin included),
+  // even if one somehow got into the table.
+  if (!isInviteLinkRole(claim.role)) {
+    await refund(admin, token);
+    return NextResponse.json(
+      { error: "This invite link isn't valid." },
       { status: 410 },
     );
   }

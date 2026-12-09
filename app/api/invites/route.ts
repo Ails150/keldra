@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { randomBytes } from "crypto";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { isInviteLinkRole } from "@/lib/auth/invite-roles";
 
 // List the current org's invite links (admins only). RLS is the real gate; the
 // role check here just returns a clean 403 instead of an empty list.
@@ -44,10 +46,15 @@ export async function POST(request: NextRequest) {
     body = {};
   }
 
-  // Dashboard roles (org_admin/manager/viewer) + the field-app role; anything
-  // unrecognised falls back to the safe default.
-  const ALLOWED_ROLES = ["org_admin", "manager", "viewer", "field", "member"];
-  const role = ALLOWED_ROLES.includes(body.role ?? "") ? (body.role as string) : "member";
+  // Invite links may only carry field, viewer, manager or org_admin. Anything
+  // else (superadmin included) is refused outright.
+  if (!isInviteLinkRole(body.role)) {
+    return NextResponse.json(
+      { error: "An invite link can only be for a field worker, viewer, manager or org admin." },
+      { status: 400 },
+    );
+  }
+  const role = body.role;
   const maxUses =
     typeof body.maxUses === "number" && body.maxUses > 0
       ? Math.floor(body.maxUses)
@@ -59,8 +66,11 @@ export async function POST(request: NextRequest) {
 
   const token = randomBytes(18).toString("base64url"); // 24 url-safe chars
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
+  // Clients can no longer write invite links (revoked in
+  // supabase-invite-hardening.sql); the server writes them, scoped to the
+  // caller's own org from their session.
+  const admin = createAdminClient();
+  const { data, error } = await admin
     .from("org_invite_links")
     .insert({
       org_id: state.profile.org_id,

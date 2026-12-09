@@ -1,12 +1,12 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
-import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 // "Revoke" an invite = expire it now. RLS guarantees the admin can only touch
 // their own org's invites; the role check returns a clean 403 otherwise.
 export async function POST(request: NextRequest) {
   const state = await getSessionState();
-  if (state.status !== "ready" || !isAdminRole(state.profile.role)) {
+  if (state.status !== "ready" || !state.profile.org_id || !isAdminRole(state.profile.role)) {
     return NextResponse.json({ error: "Not allowed." }, { status: 403 });
   }
 
@@ -20,12 +20,14 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Missing invite id." }, { status: 400 });
   }
 
-  const supabase = await createClient();
-  const { data, error } = await supabase
+  // Server-side write (clients can't write invite links); only the caller's own
+  // org's links can match.
+  const admin = createAdminClient();
+  const { data, error } = await admin
     .from("org_invite_links")
     .update({ expires_at: new Date().toISOString() })
     .eq("id", body.id)
-    .eq("org_id", state.profile.org_id) // defence-in-depth: only revoke own-org invites
+    .eq("org_id", state.profile.org_id) // only revoke own-org invites
     .select("id")
     .maybeSingle();
 

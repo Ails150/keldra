@@ -36,6 +36,7 @@ dependency order. Where two files share a date, the dependency is noted.
 | 22 | `supabase-harden-blocker-writes.sql` | **security M1** — revoke client INSERT on blockers/notes | yes |
 | 23 | `supabase-data-protection.sql` | `consent_records`, `erasure_log`, 12-month email retention + cron | **not yet** |
 | 24 | `supabase-site-inbox.sql` | `organisations.inbound_alias`, blocker owner/needed-by/type/photo fields, `site_summaries`, `site_events`, `inbound_unfiled`, `daily_summary_runs`, append-only `site_notes` + `blockers.source_note_id`; MKE Energy alias `mke`, owner emails + 7am summary OFF | see commit |
+| 25 | `supabase-invite-hardening.sql` | **security** — invite links only field/viewer/manager/org_admin (CHECK), client write grants + insert/update policies removed, `claim_org_invite` refuses other roles | **not yet** |
 
 Read-only checks, not migrations — run any time:
 
