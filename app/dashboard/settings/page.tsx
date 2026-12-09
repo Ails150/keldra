@@ -1,12 +1,52 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
+import { createAdminClient } from "@/lib/supabase/admin";
 import CommercialsEditor from "./commercials-editor";
+import { CopyAddress } from "../../_live/live-ui";
 
-// Org settings — org-admin self-serve. Commercials (cost-of-delay) live here so
-// it's not superadmin-only config.
+// Org settings — org-admin self-serve. The org's forwarding address (with a
+// copy button), then commercials (cost-of-delay).
 export default async function SettingsPage() {
   const state = await getSessionState();
   if (state.status === "needs-setup") redirect("/finish-setup");
   if (state.status !== "ready" || !isAdminRole(state.profile.role)) redirect("/dashboard");
-  return <CommercialsEditor />;
+
+  const isSuper = state.profile.role === "superadmin";
+  const admin = createAdminClient();
+  // A member sees their own org's address. A superadmin sees every org that has one.
+  const q = admin.from("organisations").select("id, name, inbound_alias").not("inbound_alias", "is", null).order("name");
+  const { data } = isSuper ? await q : await q.eq("id", state.profile.org_id ?? "");
+  const addresses = (data ?? []) as { id: string; name: string; inbound_alias: string }[];
+
+  return (
+    <>
+      <section className="mx-auto max-w-2xl px-8 pt-10">
+        <h1 className="font-[family-name:var(--font-fraunces)] font-semibold text-ink" style={{ fontSize: 28, lineHeight: 1.15 }}>
+          Forwarding address
+        </h1>
+        <p className="mt-1 text-sm text-ink-mid">
+          Forward your daily site summaries (e.g. Scopey) to this address. Each one is split into events: delays, issues,
+          missing items and anything reopened become blockers waiting for an owner; the rest is logged as progress. Mail
+          that can&apos;t be matched waits in Unfiled.
+        </p>
+        <div className="mt-4 space-y-4">
+          {addresses.length === 0 && <p className="text-sm text-ink-mid">No forwarding address set up for this workspace yet.</p>}
+          {addresses.map((a) => (
+            <div key={a.id} className="rounded-2xl border border-paper-line bg-paper-card p-4">
+              {isSuper && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-mid">{a.name}</p>}
+              <CopyAddress address={`${a.inbound_alias}@reply.keldra.io`} />
+              <Link
+                href={isSuper ? `/dashboard/site-inbox?org=${a.id}` : "/dashboard/site-inbox"}
+                className="mt-3 inline-block text-sm font-medium text-accent hover:text-accent-deep"
+              >
+                Open site inbox and Unfiled →
+              </Link>
+            </div>
+          ))}
+        </div>
+      </section>
+      <CommercialsEditor />
+    </>
+  );
 }

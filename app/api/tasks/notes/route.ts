@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest, after } from "next/server";
+import { withSignoffHtml, withSignoffText } from "@/lib/email/signoff";
 import { randomUUID } from "crypto";
 import { authedActor, type ApiActor } from "@/lib/auth/api-auth";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -138,7 +139,7 @@ async function notifyAssignees(
       await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to: [to], subject: `[${taskCode}] Internal note from ${author}`, html, text }),
+        body: JSON.stringify({ from, to: [to], subject: `[${taskCode}] Internal note from ${author}`, html: withSignoffHtml(html), text: withSignoffText(text) }),
       });
     }
   } catch (err) {

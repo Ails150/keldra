@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { daysOpen, type BaselineTask } from "../../dashboard/lib/baseline-seed";
 import { FIELD_PERSONA, personaBlockers } from "../field-persona";
+import { createClient } from "@/lib/supabase/client";
+import { BlockerList, orgQuery, useWorkspace } from "../../_live/live-ui";
+import { useOrgParam } from "../live-home";
 
 function statusPill(status: BaselineTask["status"]): { label: string; cls: string } {
   switch (status) {
@@ -18,7 +21,7 @@ function statusPill(status: BaselineTask["status"]): { label: string; cls: strin
   }
 }
 
-export default function FieldBlockers() {
+function PersonaBlockers() {
   const [mounted, setMounted] = useState(false);
   const [blockers, setBlockers] = useState<BaselineTask[]>([]);
 
@@ -93,6 +96,55 @@ export default function FieldBlockers() {
           Log it
         </Link>
       </p>
+    </div>
+  );
+}
+
+// Signed-in org users see their workspace's real open blockers (with "Who owns
+// this?"); the anonymous public demo keeps the persona list.
+export default function FieldBlockers() {
+  const [real, setReal] = useState<boolean | undefined>(undefined);
+  useEffect(() => {
+    (async () => {
+      try {
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
+        if (!user) return setReal(false);
+        const { data } = await supabase.from("users").select("org_id").eq("id", user.id).maybeSingle();
+        setReal(!!data?.org_id);
+      } catch {
+        setReal(false);
+      }
+    })();
+  }, []);
+  if (real === undefined) return null;
+  return real ? <LiveBlockers /> : <PersonaBlockers />;
+}
+
+function LiveBlockers() {
+  const org = useOrgParam();
+  if (org === undefined) return null;
+  return <LiveBlockersFor org={org} />;
+}
+
+function LiveBlockersFor({ org }: { org: string | null }) {
+  const { ws, error, reload } = useWorkspace(org);
+  return (
+    <div className="space-y-4">
+      <header>
+        <h1 className="font-[family-name:var(--font-fraunces)] font-semibold text-ink" style={{ fontSize: 26, lineHeight: 1.1 }}>
+          Open blockers
+        </h1>
+        {ws && <p className="mt-1 text-sm text-ink-mid">{ws.orgName}</p>}
+      </header>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {ws && <BlockerList org={org} ws={ws} onChanged={reload} />}
+      <Link
+        href={`/field/blocked${orgQuery(org)}`}
+        className="flex min-h-[56px] w-full items-center justify-center rounded-2xl bg-red-600 text-base font-semibold text-paper active:bg-red-700"
+      >
+        I&apos;m blocked
+      </Link>
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { randomBytes } from "crypto";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { seedSampleData } from "@/lib/org/sample-seed";
+import { withSignoffHtml } from "@/lib/email/signoff";
 
 // Onboarding completion for an AUTHENTICATED org admin: create the project +
 // task set (from the template) and real, emailed invite links. No invented
@@ -85,11 +86,11 @@ async function emailInvite(to: string, orgName: string, link: string): Promise<b
         from: "Keldra <invites@reply.keldra.io>",
         to: [to],
         subject: `You're invited to join ${orgName} on Keldra`,
-        html: `<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a0f2b;line-height:1.5;">
+        html: withSignoffHtml(`<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a0f2b;line-height:1.5;">
           <p>You've been invited to join <strong>${orgName}</strong> on Keldra.</p>
           <p><a href="${link}" style="color:#8a3dd6;">Accept your invite</a> and set up your account.</p>
           <p style="font-size:12px;color:#8a7da0;">Or paste this link: ${link}</p>
-        </div>`,
+        </div>`),
       }),
     });
     return res.ok;

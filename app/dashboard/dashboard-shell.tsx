@@ -11,6 +11,7 @@ import type { LoadedDashboard } from "@/lib/org/dashboard-data";
 import { DemoProvider } from "./demo-store";
 import { DemoControls, FieldLink } from "./demo-controls";
 import { GuidedTour } from "./guided-tour";
+import { CreateProject, useWorkspace } from "../_live/live-ui";
 import { getWorkspaceId, DEFAULT_WORKSPACE } from "@/lib/supabase/mer-field";
 import {
   type ActionPayload,
@@ -709,6 +710,9 @@ function EmptyState({
 }) {
   const [seeding, setSeeding] = useState(false);
   const [seedError, setSeedError] = useState<string | null>(null);
+  // The live workspace (project, forwarded-summary blockers). Errors (e.g. a
+  // superadmin with no org picked) just hide the panel.
+  const { ws, reload } = useWorkspace(null);
 
   async function startWithSampleData() {
     setSeeding(true);
@@ -788,6 +792,37 @@ function EmptyState({
           </Link>
         </div>
         {seedError && <p className="mt-3 text-sm text-red-600">{seedError}</p>}
+
+        {ws && (
+          <div className="mt-10 w-full max-w-md space-y-3 text-left">
+            {ws.project ? (
+              <p className="rounded-2xl border border-paper-line bg-paper-card p-4 text-sm text-ink">
+                Project: <span className="font-semibold">{ws.project.name}</span>
+              </p>
+            ) : (
+              ws.canAdmin && <CreateProject onCreated={reload} />
+            )}
+            <Link
+              href="/dashboard/site-inbox"
+              className="flex items-center justify-between rounded-2xl border border-paper-line bg-paper-card p-4 text-sm text-ink hover:border-accent"
+            >
+              <span>
+                <span className="font-semibold">Site inbox</span>
+                <span className="block text-xs text-ink-mid">
+                  {ws.blockers.filter((b) => !b.owner).length} without an owner · {ws.unfiled.length} unfiled
+                  {ws.address ? ` · forward to ${ws.address}` : ""}
+                </span>
+              </span>
+              <span aria-hidden>›</span>
+            </Link>
+            <Link
+              href="/field"
+              className="flex min-h-[48px] items-center justify-center rounded-2xl bg-red-600 text-sm font-semibold text-paper md:hidden"
+            >
+              Phone view · I&apos;m blocked
+            </Link>
+          </div>
+        )}
       </main>
 
     </div>

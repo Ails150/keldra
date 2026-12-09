@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { FIELD_PERSONA, inboxMessages, personaBlockers } from "./field-persona";
-import MyFieldTasks from "./my-tasks";
+import FieldLiveHome from "./live-home";
 
 const SIGNIN_KEY = "keldra_field_signin";
 
@@ -93,7 +93,7 @@ export default function FieldHome() {
 
   // Real authenticated org users → assigned-tasks view; anon demo → persona.
   if (realUser === undefined) return null;
-  if (realUser) return <MyFieldTasks name={realUser.name} />;
+  if (realUser) return <FieldLiveHome name={realUser.name} />;
 
   return (
     <div className="space-y-6">

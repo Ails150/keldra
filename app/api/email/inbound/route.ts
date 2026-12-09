@@ -5,6 +5,9 @@ import { verifyResendWebhook } from "@/lib/email/svix";
 import { bestInboundBody, htmlToText } from "@/lib/email/strip-quote";
 import { attachmentAllowed, storeEmailAttachment } from "@/lib/email/attachments";
 import { pauseSequenceForTask } from "@/lib/sequences/engine";
+import { findAliasOrg, ingestOrgForward } from "@/lib/site-inbox/ingest";
+import { pickForwardBody } from "@/lib/site-inbox/parse";
+import { appendBlockerEvent } from "@/lib/blockers/events";
 import {
   getReceivedEmail,
   listReceivedAttachments,
@@ -18,6 +21,9 @@ import {
 //  2. Match the To-address to a thread (+ token). No match → 202 + dead-letter.
 //  3. Fetch the real body via the API, strip the quote, insert + return 200.
 //  4. Fetch + store attachments after responding (after()), logging failures.
+// A forwarded site summary can create dozens of blockers in one call.
+export const maxDuration = 60;
+
 export async function POST(request: NextRequest) {
   const raw = await request.text();
 
@@ -61,6 +67,47 @@ export async function POST(request: NextRequest) {
     if (thread && thread.email_token === parsed.token) {
       matched = { threadId: thread.id, orgId: thread.org_id, taskCode: thread.task_code, to: addr };
       break;
+    }
+  }
+
+  // Not a task thread: is it an org's forwarding address (e.g. mke@)? Then it
+  // is a forwarded site summary, or it goes to that org's Unfiled queue.
+  if (!matched) {
+    const site = await findAliasOrg(admin, recipients);
+    if (site) {
+      let body = "";
+      let fetchError: string | null = null;
+      if (emailId) {
+        try {
+          const full = await getReceivedEmail(emailId);
+          body = pickForwardBody(full.text, full.html);
+        } catch (err) {
+          fetchError = (err as Error).message;
+        }
+      } else {
+        fetchError = "no email_id in webhook payload";
+      }
+      try {
+        const result = await ingestOrgForward(admin, {
+          org: site,
+          resendEmailId: emailId || null,
+          fromEmail,
+          subject,
+          body,
+          fetchError,
+        });
+        return NextResponse.json(result, { status: 200 });
+      } catch (err) {
+        // Visible, never swallowed: the superadmin unmatched view shows it.
+        await admin.from("inbound_unmatched").insert({
+          to_email: site.to,
+          from_email: fromEmail,
+          subject,
+          reason: `site inbox failed: ${(err as Error).message}`,
+          raw: event as never,
+        });
+        return NextResponse.json({ status: "logged-error" }, { status: 202 });
+      }
     }
   }
 
@@ -156,6 +203,25 @@ export async function POST(request: NextRequest) {
   // recipient or its domain) — an unrelated reply must not silence it. The
   // sender match is enforced inside pauseSequenceForTask via isAwaitedParty.
   await pauseSequenceForTask(admin, matched.orgId, matched.taskCode, "awaited party replied", fromEmail).catch(() => {});
+
+  // A reply on a blocker's own address (BLK-…) goes onto that blocker's record.
+  if (/^BLK-[0-9A-F]{6}$/.test(matched.taskCode)) {
+    const { data: blk } = await admin
+      .from("blockers")
+      .select("id")
+      .eq("org_id", matched.orgId)
+      .eq("ref_code", matched.taskCode)
+      .maybeSingle<{ id: string }>();
+    if (blk) {
+      await appendBlockerEvent(admin, {
+        blockerId: blk.id,
+        orgId: matched.orgId,
+        eventType: "owner_replied",
+        actor: fromEmail || "email",
+        payload: { from: fromEmail, subject, excerpt: cleanText.slice(0, 500), email_id: row.id },
+      }).catch((err) => console.error("[inbound] blocker reply event failed:", (err as Error).message));
+    }
+  }
 
   // Attachments (list → download → store) after the 200, logging failures.
   if (emailId) {

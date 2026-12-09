@@ -2,6 +2,7 @@ import "server-only";
 import { randomBytes } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { storeEmailAttachment, type OutAttachment } from "@/lib/email/attachments";
+import { withSignoffHtml, withSignoffText } from "@/lib/email/signoff";
 
 // reply.keldra.io is the ONLY Resend-verified domain (sending + receiving).
 // We both send FROM and receive replies AT the per-thread address on this
@@ -150,6 +151,9 @@ export async function sendTaskEmail(opts: {
   const subject = opts.subject.startsWith(`[${opts.taskCode}]`)
     ? opts.subject
     : `[${opts.taskCode}] ${opts.subject}`;
+  // Every Keldra email signs off the same way (chases, task emails, owner emails).
+  const html = withSignoffHtml(opts.html);
+  const text = opts.text ? withSignoffText(opts.text) : undefined;
 
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -162,8 +166,8 @@ export async function sendTaskEmail(opts: {
       to: [opts.to],
       ...(opts.cc && opts.cc.length ? { cc: opts.cc } : {}),
       subject,
-      html: opts.html,
-      ...(opts.text ? { text: opts.text } : {}),
+      html,
+      ...(text ? { text } : {}),
       ...(opts.attachments && opts.attachments.length
         ? {
             attachments: opts.attachments.map((a) => ({
@@ -195,8 +199,8 @@ export async function sendTaskEmail(opts: {
       from_email: threadAddress,
       to_email: opts.to,
       subject,
-      body_html: opts.html,
-      body_text: opts.text ?? null,
+      body_html: html,
+      body_text: text ?? null,
       resend_email_id: resendId,
       actor_user_id: opts.actorUserId ?? null,
     })
