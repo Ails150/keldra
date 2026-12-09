@@ -6,6 +6,8 @@ import { redirect } from "next/navigation";
 import DashboardShell from "./dashboard-shell";
 import { getSessionState, isAdminRole, isFieldRole, canWrite } from "@/lib/auth/profile";
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { setupNeeded } from "@/lib/workspace/self-serve";
 import { loadOrgDashboard, type OrgDashboard } from "@/lib/org/dashboard-data";
 
 export default async function Dashboard() {
@@ -16,6 +18,9 @@ export default async function Dashboard() {
   if (state.status === "ready") {
     const { profile, email } = state;
     if (isFieldRole(profile.role)) redirect("/field");
+    if (profile.role === "org_admin" && profile.org_id && (await setupNeeded(createAdminClient(), profile.org_id))) {
+      redirect("/start");
+    }
 
     const isSuper = profile.role === "superadmin";
     const orgName = profile.org_name ?? (isSuper ? "All orgs" : "Your org");

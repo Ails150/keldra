@@ -4,6 +4,8 @@ import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import CommercialsEditor from "./commercials-editor";
 import { CopyAddress } from "../../_live/live-ui";
+import { OutlookRuleSteps } from "../../_live/outlook-steps";
+import WorkspaceSettings from "./workspace-settings";
 
 // Org settings — org-admin self-serve. The org's forwarding address (with a
 // copy button), then commercials (cost-of-delay).
@@ -36,6 +38,7 @@ export default async function SettingsPage() {
             <div key={a.id} className="rounded-2xl border border-paper-line bg-paper-card p-4">
               {isSuper && <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-ink-mid">{a.name}</p>}
               <CopyAddress address={`${a.inbound_alias}@reply.keldra.io`} />
+              <OutlookRuleSteps address={`${a.inbound_alias}@reply.keldra.io`} />
               <Link
                 href={isSuper ? `/dashboard/site-inbox?org=${a.id}` : "/dashboard/site-inbox"}
                 className="mt-3 inline-block text-sm font-medium text-accent hover:text-accent-deep"
@@ -45,7 +48,13 @@ export default async function SettingsPage() {
             </div>
           ))}
         </div>
+        {state.profile.role === "org_admin" && (
+          <Link href="/start" className="mt-4 inline-block text-sm font-medium text-accent hover:text-accent-deep">
+            Setup steps (project, areas, first note) →
+          </Link>
+        )}
       </section>
+      {state.profile.role === "org_admin" && <WorkspaceSettings />}
       <CommercialsEditor />
     </>
   );

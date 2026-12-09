@@ -40,6 +40,8 @@ function Home({ name, org }: { name: string | null; org: string | null }) {
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
+      {!org && <FinishSetupLink />}
+
       {ws && !ws.project && ws.canAdmin && <CreateProject org={org} onCreated={reload} />}
 
       <Link
@@ -83,5 +85,25 @@ function Home({ name, org }: { name: string | null; org: string | null }) {
 
       <MyFieldTasks name={null} />
     </div>
+  );
+}
+
+// Shown to an org admin of a self-serve workspace until first-run setup is done.
+function FinishSetupLink() {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    fetch("/api/setup", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setShow(!!d && d.selfServe === true && d.completed !== true))
+      .catch(() => {});
+  }, []);
+  if (!show) return null;
+  return (
+    <Link
+      href="/start"
+      className="flex items-center justify-between rounded-2xl border border-accent/30 bg-accent/5 p-4 text-sm font-semibold text-accent-deep"
+    >
+      Finish setting up your workspace <span aria-hidden>›</span>
+    </Link>
   );
 }

@@ -4,6 +4,8 @@ import { randomBytes } from "crypto";
 import { getSessionState, isAdminRole } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { seedSampleData } from "@/lib/org/sample-seed";
+import { getOrgConfig } from "@/lib/blockers/live";
+import type { SelfServeConfig } from "@/lib/workspace/self-serve";
 import { withSignoffHtml } from "@/lib/email/signoff";
 
 // Onboarding completion for an AUTHENTICATED org admin: create the project +
@@ -40,7 +42,12 @@ export async function POST(request: NextRequest) {
   }
 
   // Seed the template task set / gates / blockers / roster (idempotent).
-  const seeded = await seedSampleData(orgId);
+  // Self-serve workspaces get sample data only when they tap "Show me an
+  // example" in setup, never as a side effect of this wizard.
+  const selfServe = ((await getOrgConfig(admin, orgId)) as SelfServeConfig).self_serve === true;
+  const seeded = selfServe
+    ? { tasks: 0, blockers: 0, roster: 0 }
+    : await seedSampleData(orgId);
 
   // Real invite links + emails.
   const origin = new URL(request.url).origin;

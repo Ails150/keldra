@@ -96,7 +96,7 @@ export function useWorkspace(org: string | null | undefined) {
 const input =
   "w-full min-h-[44px] rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink outline-none focus:border-accent";
 
-export function CopyAddress({ address }: { address: string }) {
+export function CopyAddress({ address, onCopied }: { address: string; onCopied?: () => void }) {
   const [copied, setCopied] = useState(false);
   async function copy() {
     try {
@@ -110,6 +110,7 @@ export function CopyAddress({ address }: { address: string }) {
       ta.remove();
     }
     setCopied(true);
+    onCopied?.();
     setTimeout(() => setCopied(false), 2000);
   }
   return (

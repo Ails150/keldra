@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient, createSignupClient } from "@/lib/supabase/admin";
 import { PRIVACY_POLICY_VERSION } from "@/lib/privacy/policy";
+import { initSelfServeWorkspace } from "@/lib/workspace/self-serve";
 
 // Coarsen the caller's IP before it is stored with a consent record: /24 for
 // IPv4, /48 for IPv6. Enough to evidence where consent came from, not enough to
@@ -200,6 +201,17 @@ export async function POST(request: NextRequest) {
     });
   } catch {
     /* instances migration not applied yet — non-fatal */
+  }
+
+  // Self-serve: the workspace's own forwarding address, owner emails and the
+  // 7am summary OFF, the signer-up and their company domain allowed to
+  // forward, first-run setup pending. Non-fatal: setup can create the address
+  // later ("Create my forwarding address").
+  try {
+    const init = await initSelfServeWorkspace(admin, org.id, companyName, email);
+    if (init.error) console.error("[signup] self-serve setup incomplete:", init.error);
+  } catch (err) {
+    console.error("[signup] self-serve setup failed:", (err as Error).message);
   }
 
   return NextResponse.json({ ok: true, needsConfirmation: true });

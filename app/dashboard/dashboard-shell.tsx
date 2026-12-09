@@ -785,7 +785,7 @@ function EmptyState({
             </button>
           )}
           <Link
-            href="/onboarding"
+            href="/start"
             className="inline-flex items-center gap-2 rounded-xl border border-paper-line bg-paper-card px-6 py-3 text-sm font-medium text-ink transition-colors hover:border-accent hover:text-accent"
           >
             Set up your first project →

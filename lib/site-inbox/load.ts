@@ -221,7 +221,8 @@ export async function loadTimeline(admin: Admin, orgId: string, limit = 150): Pr
 // The list Johnny picks the area / asset from: the project's tasks and assets,
 // plus every area already used by blockers, summaries and notes.
 export async function loadAreas(admin: Admin, orgId: string): Promise<string[]> {
-  const [tasksR, blR, evR, notesR, tagsR] = await Promise.all([
+  const [projR, tasksR, blR, evR, notesR, tagsR] = await Promise.all([
+    admin.from("projects").select("areas").eq("org_id", orgId).limit(20),
     admin.from("tasks").select("code, name, affects_room").eq("org_id", orgId).limit(500),
     admin.from("blockers").select("affects_room").eq("org_id", orgId).not("affects_room", "is", null).limit(500),
     admin.from("site_events").select("location").eq("org_id", orgId).not("location", "is", null).limit(500),
@@ -229,6 +230,7 @@ export async function loadAreas(admin: Admin, orgId: string): Promise<string[]> 
     admin.from("asset_tags").select("asset_id").eq("org_id", orgId).limit(500),
   ]);
   const out = new Set<string>();
+  for (const p of (projR.data ?? []) as any[]) for (const a of (p.areas ?? []) as string[]) if (a) out.add(String(a));
   for (const t of (tasksR.data ?? []) as any[]) {
     if (t.affects_room) out.add(String(t.affects_room));
     if (t.code) out.add(t.name ? `${t.code} · ${t.name}` : String(t.code));
