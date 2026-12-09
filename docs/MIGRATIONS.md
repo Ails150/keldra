@@ -39,8 +39,9 @@ dependency order. Where two files share a date, the dependency is noted.
 | 25 | `supabase-invite-hardening.sql` | **security** — invite links only field/viewer/manager/org_admin (CHECK), client write grants + insert/update policies removed, `claim_org_invite` refuses other roles | yes |
 | 26 | `supabase-self-serve.sql` | `projects.areas`; `make_inbound_alias(org, name)` (service role only) gives each NEW self-serve workspace a unique forwarding address; no existing rows changed | yes |
 | 27 | `supabase-scopey-refs.sql` | `site_events.source_ref` + index, `site_summaries.matched_count`: an event seen in an earlier summary (same Scopey reference) is matched, not duplicated | yes |
-| 28 | `supabase-programme.sql` | programme import + daily progress: `projects.programme_settings`; `programme_imports`, `programme_calendars`, `programme_tasks`, `programme_links`, `task_progress` (append-only); `import_programme()` (service role only); no existing rows changed | **not yet** |
-| 29 | `supabase-programme-baseline.sql` | `import_programme()` uses the file's own baseline columns (e.g. P6 "BL Project Start/Finish") when present; replaces the function only, no rows changed | **not yet** |
+| 28 | `supabase-programme.sql` | programme import + daily progress: `projects.programme_settings`; `programme_imports`, `programme_calendars`, `programme_tasks`, `programme_links`, `task_progress` (append-only); `import_programme()` (service role only); no existing rows changed | yes |
+| 29 | `supabase-programme-baseline.sql` | `import_programme()` uses the file's own baseline columns (e.g. P6 "BL Project Start/Finish") when present; replaces the function only, no rows changed | yes |
+| 30 | `supabase-membership-history.sql` | `membership_events`: append-only history of who was added to which workspace, role, by whom, when; no existing rows changed | **not yet** |
 
 Read-only checks, not migrations — run any time:
 
