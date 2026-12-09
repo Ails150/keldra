@@ -51,6 +51,13 @@ function Home({ name, org }: { name: string | null; org: string | null }) {
         I&apos;m blocked
       </Link>
 
+      <Link
+        href={`/field/progress${q}`}
+        className="flex min-h-[56px] w-full items-center justify-center rounded-2xl border-2 border-accent-deep text-base font-semibold text-accent-deep"
+      >
+        Daily progress
+      </Link>
+
       <div className="grid grid-cols-2 gap-3">
         <Link
           href={`/field/note${q}`}

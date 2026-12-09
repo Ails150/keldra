@@ -45,6 +45,12 @@ export default async function SettingsPage() {
               >
                 Open site inbox and Unfiled →
               </Link>
+              <Link
+                href={isSuper ? `/dashboard/programme?org=${a.id}` : "/dashboard/programme"}
+                className="ml-4 mt-3 inline-block text-sm font-medium text-accent hover:text-accent-deep"
+              >
+                Programme →
+              </Link>
             </div>
           ))}
         </div>

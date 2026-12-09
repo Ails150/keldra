@@ -1,0 +1,116 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveWorkspace } from "@/lib/auth/workspace";
+import { CAN_ENTER, CAN_IMPORT, fetchAll, workspaceProject } from "@/lib/programme/server";
+import { todayLondon } from "@/lib/programme/dates";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// GET ?org= — the workspace's programme: tasks with their latest daily progress
+// entry, the subs, and the import history. Read by the web programme page and
+// the phone progress screen.
+export async function GET(request: NextRequest) {
+  const ws = await resolveWorkspace(request, request.nextUrl.searchParams.get("org"));
+  if ("error" in ws) return NextResponse.json({ error: ws.error }, { status: ws.status });
+  const { actor, orgId } = ws;
+  const admin = createAdminClient();
+  const project = await workspaceProject(admin, orgId);
+  const base = {
+    today: todayLondon(),
+    canImport: CAN_IMPORT.has(actor.role),
+    canEnter: CAN_ENTER.has(actor.role),
+  };
+  if (!project) return NextResponse.json({ ...base, project: null, settings: {}, imports: [], tasks: [], subs: [] });
+
+  try {
+    const [tasks, calendars, progress, imports, linkCount] = await Promise.all([
+      fetchAll<any>((a, b) =>
+        admin
+          .from("programme_tasks")
+          .select(
+            "id, code, name, wbs_path, sub_company, calendar_id, baseline_start, baseline_finish, planned_start, planned_finish, actual_start, actual_finish, original_duration_days, remaining_duration_days, programme_pct, total_float_days, is_critical, is_milestone, planned_people, quantity, unit",
+          )
+          .eq("project_id", project.id)
+          .is("removed_at", null)
+          .order("planned_start", { ascending: true, nullsFirst: false })
+          .order("code")
+          .range(a, b),
+      ),
+      admin.from("programme_calendars").select("id, hours_per_day").eq("project_id", project.id),
+      fetchAll<any>((a, b) =>
+        admin
+          .from("task_progress")
+          .select("task_id, entry_date, pct_complete, people, hours_each, entered_by_name, created_at")
+          .eq("project_id", project.id)
+          .order("entry_date", { ascending: false })
+          .order("created_at", { ascending: false })
+          .range(a, b),
+      ),
+      admin
+        .from("programme_imports")
+        .select("id, source, file_name, data_date, imported_by_name, task_count, new_count, updated_count, removed_count, link_count, baseline_reset, created_at")
+        .eq("project_id", project.id)
+        .order("created_at", { ascending: false })
+        .limit(10),
+      admin.from("programme_links").select("id", { count: "exact", head: true }).eq("project_id", project.id),
+    ]);
+
+    const hpd = new Map<string, number>((calendars.data ?? []).map((c: any) => [c.id, Number(c.hours_per_day)]));
+    const latest = new Map<string, any>();
+    const entries = new Map<string, number>();
+    for (const p of progress) {
+      if (!latest.has(p.task_id)) latest.set(p.task_id, p);
+      entries.set(p.task_id, (entries.get(p.task_id) ?? 0) + 1);
+    }
+    const subs = new Map<string, number>();
+    const out = tasks.map((t) => {
+      const last = latest.get(t.id);
+      const sub = t.sub_company ?? null;
+      subs.set(sub ?? "", (subs.get(sub ?? "") ?? 0) + 1);
+      return {
+        id: t.id,
+        code: t.code,
+        name: t.name,
+        wbs: t.wbs_path,
+        sub,
+        baselineStart: t.baseline_start,
+        baselineFinish: t.baseline_finish,
+        plannedStart: t.planned_start,
+        plannedFinish: t.planned_finish,
+        actualStart: t.actual_start,
+        actualFinish: t.actual_finish,
+        durationDays: t.original_duration_days === null ? null : Number(t.original_duration_days),
+        remainingDays: t.remaining_duration_days === null ? null : Number(t.remaining_duration_days),
+        programmePct: t.programme_pct === null ? null : Number(t.programme_pct),
+        floatDays: t.total_float_days === null ? null : Number(t.total_float_days),
+        isCritical: t.is_critical,
+        isMilestone: t.is_milestone,
+        plannedPeople: t.planned_people === null ? null : Number(t.planned_people),
+        hoursPerDay: (t.calendar_id && hpd.get(t.calendar_id)) || 8,
+        entries: entries.get(t.id) ?? 0,
+        last: last
+          ? {
+              date: last.entry_date,
+              pct: Number(last.pct_complete),
+              people: Number(last.people),
+              hoursEach: Number(last.hours_each),
+              by: last.entered_by_name,
+              at: last.created_at,
+            }
+          : null,
+      };
+    });
+
+    return NextResponse.json({
+      ...base,
+      project: { id: project.id, name: project.name },
+      settings: project.programme_settings ?? {},
+      imports: imports.data ?? [],
+      linkCount: linkCount.count ?? 0,
+      tasks: out,
+      subs: [...subs.entries()].map(([sub, count]) => ({ sub: sub || null, count })).sort((a, b) => b.count - a.count),
+    });
+  } catch (e) {
+    return NextResponse.json({ error: `Couldn't load the programme: ${(e as Error).message}` }, { status: 500 });
+  }
+}
