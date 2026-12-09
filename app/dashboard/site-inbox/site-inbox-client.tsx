@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { BlockerList, CopyAddress, CreateProject, UnfiledQueue, useWorkspace } from "../../_live/live-ui";
+import { BlockerList, CopyAddress, CreateProject, Timeline, UnfiledQueue, useWorkspace } from "../../_live/live-ui";
 
 export default function SiteInboxClient({ org }: { org: string | null }) {
   const { ws, error, reload } = useWorkspace(org);
@@ -46,6 +46,16 @@ export default function SiteInboxClient({ org }: { org: string | null }) {
             </h2>
             <div className="mt-3">
               <BlockerList org={org} ws={ws} onChanged={reload} />
+            </div>
+          </section>
+
+          <section className="mt-8">
+            <h2 className="text-lg font-semibold text-ink">Timeline{ws.project ? ` · ${ws.project.name}` : ""}</h2>
+            <p className="mt-1 text-xs text-ink-mid">
+              Site summaries and phone notes in one place. Last 24 hours: {ws.progress24h} summary progress events, {ws.notes24h} notes.
+            </p>
+            <div className="mt-3">
+              <Timeline ws={ws} />
             </div>
           </section>
 

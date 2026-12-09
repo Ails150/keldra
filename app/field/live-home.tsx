@@ -49,6 +49,21 @@ function Home({ name, org }: { name: string | null; org: string | null }) {
         I&apos;m blocked
       </Link>
 
+      <div className="grid grid-cols-2 gap-3">
+        <Link
+          href={`/field/note${q}`}
+          className="flex min-h-[56px] items-center justify-center rounded-2xl bg-accent-deep text-base font-semibold text-paper active:bg-accent"
+        >
+          Add note
+        </Link>
+        <Link
+          href={`/field/timeline${q}`}
+          className="flex min-h-[56px] items-center justify-center rounded-2xl border-2 border-paper-line text-base font-semibold text-ink"
+        >
+          Timeline
+        </Link>
+      </div>
+
       {ws && (
         <Link href={`/field/blockers${q}`} className="block">
           <div className="flex items-center justify-between rounded-2xl border border-paper-line bg-paper-card p-5">

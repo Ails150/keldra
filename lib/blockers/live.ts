@@ -67,7 +67,8 @@ export type NewBlocker = {
   holdsUp?: string | null;
   neededBy?: string | null;
   photoPath?: string | null;
-  source: "email" | "phone" | "unfiled";
+  source: "email" | "phone" | "unfiled" | "note";
+  sourceNoteId?: string | null;
   raisedBy: string;
   eventPayload?: Record<string, unknown>;
 };
@@ -90,6 +91,7 @@ export async function createLiveBlocker(admin: Admin, b: NewBlocker): Promise<{ 
         needed_by: b.neededBy ?? null,
         photo_path: b.photoPath ?? null,
         source: b.source,
+        ...(b.sourceNoteId ? { source_note_id: b.sourceNoteId } : {}),
         ref_code: refCode,
         state: "unowned",
         status: "open",
@@ -113,7 +115,9 @@ export async function createLiveBlocker(admin: Admin, b: NewBlocker): Promise<{ 
       return { id: data.id, refCode };
     }
     lastError = error?.message ?? "unknown";
-    if (!/duplicate key|unique/i.test(lastError)) break; // only a ref clash is retried
+    // Only a ref_code clash is retried. A second blocker from the same note
+    // (blockers_source_note_key) is a real refusal, not a clash to retry.
+    if (!/duplicate key|unique/i.test(lastError) || /source_note/i.test(lastError)) break;
   }
   throw new Error(`Couldn't save blocker: ${lastError}`);
 }

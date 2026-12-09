@@ -1,7 +1,7 @@
 import "server-only";
 import type { createAdminClient } from "@/lib/supabase/admin";
 import { cleanEmail, esc, fmtDate, type OrgConfig } from "@/lib/blockers/live";
-import { loadOpenBlockers, todayIn, type LiveBlocker } from "@/lib/site-inbox/load";
+import { loadNoteProgress, loadOpenBlockers, todayIn, type LiveBlocker } from "@/lib/site-inbox/load";
 import { withSignoffHtml, withSignoffText } from "@/lib/email/signoff";
 
 type Admin = ReturnType<typeof createAdminClient>;
@@ -23,7 +23,10 @@ export type DailySummary = { subject: string; html: string; text: string; unowne
 // Order: blockers with no owner, then owned blockers past their date. Each
 // with owner, company, days open, what it holds up and cost of delay. Progress
 // is one count line at the end.
-export function composeDailySummary(orgName: string, blockers: LiveBlocker[], progress: number, today: string): DailySummary {
+export type ProgressCounts = { summaryEvents: number; notes: number; noteAuthors: string[] };
+
+export function composeDailySummary(orgName: string, blockers: LiveBlocker[], prog: ProgressCounts, today: string): DailySummary {
+  const progress = prog.summaryEvents + prog.notes;
   const byCost = (a: LiveBlocker, b: LiveBlocker) => b.costPerDay - a.costPerDay || b.daysOpen - a.daysOpen;
   const unowned = blockers.filter((b) => !b.owner).sort(byCost);
   const overdue = blockers.filter((b) => b.owner && b.overdue).sort(byCost);
@@ -37,7 +40,16 @@ export function composeDailySummary(orgName: string, blockers: LiveBlocker[], pr
     return `needed by ${fmtDate(b.neededBy)} (${d} ${d === 1 ? "day" : "days"} late)`;
   };
 
+  const from = (b: LiveBlocker) =>
+    b.source === "note"
+      ? `Note from ${b.raisedBy ?? "the phone"}`
+      : b.source === "email"
+        ? "Site summary"
+        : b.source === "phone"
+          ? `Phone · ${b.raisedBy ?? ""}`.trim()
+          : b.raisedBy ?? "—";
   const lines = (b: LiveBlocker): [string, string][] => [
+    ["Raised from", from(b)],
     ["Owner", b.owner ? b.owner : "No owner yet. Who owns this?"],
     ["Company", b.ownerCompany ?? "—"],
     ["Open", [days(b), late(b)].filter(Boolean).join(" · ")],
@@ -64,7 +76,10 @@ export function composeDailySummary(orgName: string, blockers: LiveBlocker[], pr
 
   const a = section("Blockers with no owner", unowned, "None. Every blocker has an owner.");
   const b = section("Past their date", overdue, "None past their date.");
-  const progressLine = `Progress: ${progress} ${progress === 1 ? "update" : "updates"} logged in the last 24 hours.`;
+  const noteBit = prog.notes
+    ? `, ${prog.notes} ${prog.notes === 1 ? "note" : "notes"} from ${prog.noteAuthors.join(", ") || "the phone"}`
+    : "";
+  const progressLine = `Progress: ${progress} ${progress === 1 ? "update" : "updates"} logged in the last 24 hours (${prog.summaryEvents} from site summaries${noteBit}).`;
   const dateLabel = fmtDate(today);
 
   const html = withSignoffHtml(`<div style="font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:#1a0f2b;line-height:1.45;max-width:640px;">
@@ -148,7 +163,13 @@ export async function runDailySummaries(admin: Admin, now = new Date()) {
         results.push({ orgId: row.org_id, status: "no recipients" });
         continue;
       }
-      const mail = composeDailySummary(org?.name ?? "Your workspace", blockers, progress ?? 0, today);
+      const notes = await loadNoteProgress(admin, row.org_id, now);
+      const mail = composeDailySummary(
+        org?.name ?? "Your workspace",
+        blockers,
+        { summaryEvents: progress ?? 0, notes: notes.count, noteAuthors: notes.authors },
+        today,
+      );
       let sent = 0;
       for (const addr of to) {
         const res = await fetch("https://api.resend.com/emails", {

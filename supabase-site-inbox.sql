@@ -12,6 +12,7 @@
 --   4. inbound_unfiled — org mail that couldn't be matched, waiting to be filed.
 --   5. daily_summary_runs — one row per org per local day (send-once guard).
 --   6. MKE Energy: alias "mke"; owner emails OFF; daily summary OFF.
+--   7. site_notes — append-only phone notes; blockers.source_note_id.
 --
 -- Writes all go through service-role routes. Clients get SELECT only, scoped
 -- to their org by RLS (superadmin sees all), same as blockers/blocker_events.
@@ -154,13 +155,63 @@ update public.org_config
                                                          'timezone', 'Europe/Dublin',
                                                          'recipients', '[]'::jsonb),
                      'site_inbox',    jsonb_build_object('allowed_senders',
-                                                         jsonb_build_array('@mkeenergy.co.uk'))),
+                                                         jsonb_build_array('@mkeenergy.co.uk',
+                                                                           'jonathan.mckenna@ardmac.com',
+                                                                           'aileen@applyscale8.com'))),
        updated_at = now()
  where org_id = '13c6609b-393b-4f73-a34d-3df81e769c84';
 
+-- 8. SITE NOTES — daily notes from the phone (text, voice-to-text or photo),
+--    with the area/asset picked from a list. Append-only, like blocker_events:
+--    UPDATE is refused for everyone, DELETE for client roles.
+create table if not exists public.site_notes (
+  id              uuid primary key default gen_random_uuid(),
+  org_id          uuid not null references public.organisations(id) on delete cascade,
+  project_id      uuid references public.projects(id) on delete set null,
+  author_user_id  uuid references auth.users(id),
+  author_name     text not null,
+  body            text not null default '',
+  input           text not null default 'text' check (input in ('text', 'voice', 'photo')),
+  area            text,
+  photo_path      text,
+  flagged_reason  text check (flagged_reason is null or flagged_reason in ('delay', 'issue', 'missing', 'reopened')),
+  created_at      timestamptz not null default now(),
+  check (length(body) > 0 or photo_path is not null)
+);
+create index if not exists site_notes_org_idx on public.site_notes(org_id, created_at desc);
+
+create or replace function public.site_notes_guard()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'site_notes is append-only — notes cannot be edited';
+  end if;
+  if tg_op = 'DELETE' and current_user in ('authenticated', 'anon') then
+    raise exception 'site_notes is append-only — notes cannot be deleted';
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+drop trigger if exists site_notes_guard_trg on public.site_notes;
+create trigger site_notes_guard_trg
+  before update or delete on public.site_notes
+  for each row execute function public.site_notes_guard();
+
+revoke all on public.site_notes from anon, authenticated;
+grant select on public.site_notes to authenticated;
+alter table public.site_notes enable row level security;
+drop policy if exists site_notes_select on public.site_notes;
+create policy site_notes_select on public.site_notes for select to authenticated
+  using (public.is_superadmin() or org_id = public.auth_org_id());
+
+-- A blocker made from a note points back at it (the note itself never changes).
+alter table public.blockers
+  add column if not exists source_note_id uuid references public.site_notes(id) on delete set null;
+create unique index if not exists blockers_source_note_key
+  on public.blockers(source_note_id) where source_note_id is not null;
+
 notify pgrst, 'reload schema';
 
--- 8. SANITY --------------------------------------------------------------------
+-- 9. SANITY --------------------------------------------------------------------
 select o.name, o.inbound_alias,
        c.config -> 'owner_emails'  ->> 'enabled' as owner_emails_enabled,
        c.config -> 'daily_summary' ->> 'enabled' as daily_summary_enabled

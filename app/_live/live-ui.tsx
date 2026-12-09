@@ -28,6 +28,19 @@ export type LiveBlocker = {
   replies: { from: string | null; text: string; at: string }[];
 };
 
+export type TimelineItem = {
+  id: string;
+  at: string;
+  source: "scopey" | "summary" | "note";
+  sourceLabel: string;
+  body: string;
+  area: string | null;
+  kind: "blocker" | "progress" | "flagged";
+  blockerId: string | null;
+  noteId: string | null;
+  photoUrl: string | null;
+};
+
 export type Workspace = {
   orgId: string;
   orgName: string;
@@ -48,6 +61,9 @@ export type Workspace = {
     events: { kind: string; body: string; location: string | null; reason: string | null }[];
   }[];
   progress24h: number;
+  notes24h: number;
+  areas: string[];
+  timeline: TimelineItem[];
   people: { name: string; company: string | null; email: string | null }[];
   places: string[];
   role: string;
@@ -423,5 +439,54 @@ export function UnfiledQueue({ org, ws, onChanged }: { org?: string | null; ws: 
         </div>
       ))}
     </div>
+  );
+}
+
+// One timeline per project: Scopey / site-summary events and phone notes,
+// newest first, each marked with where it came from.
+export function Timeline({ ws }: { ws: Workspace }) {
+  if (ws.timeline.length === 0) {
+    return <p className="text-sm text-ink-mid">Nothing yet. Forward a site summary or add a note from the phone.</p>;
+  }
+  let lastDay = "";
+  return (
+    <ol className="space-y-2">
+      {ws.timeline.map((t) => {
+        const d = new Date(t.at);
+        const day = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+        const showDay = day !== lastDay;
+        lastDay = day;
+        return (
+          <li key={t.id}>
+            {showDay && <p className="mb-1 mt-4 text-[11px] font-semibold uppercase tracking-wide text-ink-mid">{day}</p>}
+            <div className="flex gap-3 rounded-xl border border-paper-line bg-paper-card p-3">
+              <span className="w-11 shrink-0 font-mono text-[11px] text-ink-mid">
+                {d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                      t.source === "note" ? "bg-accent/10 text-accent-deep" : "bg-sky-50 text-sky-800"
+                    }`}
+                  >
+                    {t.sourceLabel}
+                  </span>
+                  {t.kind === "blocker" && <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">blocker</span>}
+                  {t.kind === "flagged" && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">flagged</span>}
+                  {t.area && <span className="text-[11px] text-ink-mid">{t.area}</span>}
+                </div>
+                <p className="mt-1 text-sm text-ink">{t.body}</p>
+                {t.photoUrl && (
+                  <a href={t.photoUrl} target="_blank" rel="noreferrer" className="text-xs text-accent-deep underline">
+                    View photo
+                  </a>
+                )}
+              </div>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
   );
 }
