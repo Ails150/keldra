@@ -165,7 +165,7 @@ export async function loadTimeline(admin: Admin, orgId: string, limit = 150): Pr
       .limit(limit),
     admin
       .from("site_notes")
-      .select("id, author_name, body, input, area, photo_path, flagged_reason, created_at")
+      .select("id, author_name, body, input, area, photo_path, flagged_reason, created_at, task_id, programme_tasks(code, name)")
       .eq("org_id", orgId)
       .order("created_at", { ascending: false })
       .limit(limit),
@@ -208,7 +208,11 @@ export async function loadTimeline(admin: Admin, orgId: string, limit = 150): Pr
       source: "note",
       sourceLabel: `${n.author_name}${n.input === "voice" ? " · voice" : n.input === "photo" ? " · photo" : ""}`,
       body: n.body || "(photo)",
-      area: n.area ?? null,
+      area: (() => {
+        const pt = Array.isArray(n.programme_tasks) ? n.programme_tasks[0] : n.programme_tasks;
+        const act = pt ? `${pt.code} ${pt.name}` : null;
+        return [act, n.area].filter(Boolean).join(" · ") || null;
+      })(),
       kind: blockerId ? "blocker" : n.flagged_reason ? "flagged" : "progress",
       blockerId,
       noteId: n.id,

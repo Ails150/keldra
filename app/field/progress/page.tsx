@@ -161,12 +161,24 @@ function TaskRow({
             {t.sub && ` · ${t.sub}`} · finish {t.plannedFinish ?? "—"}
             {late && <span className="text-red-600"> (past)</span>}
           </p>
+          <p className={`mt-0.5 text-xs ${t.owner ? "text-ink" : "font-semibold text-red-600"}`}>
+            {t.owner ? `${t.owner.name} · ${t.owner.company}` : "No owner"}
+            {t.noteCount > 0 && <span className="font-normal text-ink-mid"> · {t.noteCount} note{t.noteCount === 1 ? "" : "s"}</span>}
+          </p>
         </div>
         <div className="shrink-0 text-right">
           <p className="text-lg font-semibold text-ink">{currentPct(t)}%</p>
           <p className={`text-[11px] ${enteredToday ? "text-accent-deep" : "text-ink-mid"}`}>{enteredToday ? "✓ today" : t.last ? t.last.date : "no entry"}</p>
         </div>
       </button>
+      {isOpen && (
+        <Link
+          href={`/field/activity${orgQuery(org)}${org ? "&" : "?"}id=${encodeURIComponent(t.id)}`}
+          className="mx-4 mb-1 flex min-h-[44px] items-center justify-center rounded-xl border border-paper-line text-sm font-semibold text-accent-deep"
+        >
+          {t.owner ? "Owner, notes and history" : "Set the owner · notes"} →
+        </Link>
+      )}
       {isOpen && canEnter && <EntryForm t={t} org={org} onSaved={() => { setOpen(null); onSaved(); }} />}
       {isOpen && !canEnter && <p className="px-4 pb-4 text-sm text-ink-mid">Your role is read-only.</p>}
     </li>

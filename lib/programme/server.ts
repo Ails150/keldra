@@ -33,3 +33,31 @@ export async function fetchAll<T>(
 
 export const CAN_IMPORT = new Set(["org_admin", "superadmin"]);
 export const CAN_ENTER = new Set(["org_admin", "superadmin", "manager", "field", "member"]);
+
+// Who may set or change an activity's accountable person and company.
+export const CAN_SET_OWNER = new Set(["org_admin", "superadmin", "manager"]);
+
+export type ActivityOwner = {
+  name: string;
+  email: string | null;
+  company: string;
+  setBy: string;
+  at: string;
+};
+
+export function ownerFromRow(r: any): ActivityOwner {
+  return { name: r.accountable_name, email: r.accountable_email ?? null, company: r.company, setBy: r.set_by_name, at: r.created_at };
+}
+
+// A programme activity in this workspace's project that hasn't been removed by a re-import.
+export async function workspaceTask(admin: SupabaseClient, projectId: string, taskId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(taskId)) return null;
+  const { data } = await admin
+    .from("programme_tasks")
+    .select("id, code, name")
+    .eq("id", taskId)
+    .eq("project_id", projectId)
+    .is("removed_at", null)
+    .maybeSingle<{ id: string; code: string; name: string }>();
+  return data ?? null;
+}

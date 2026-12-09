@@ -33,12 +33,17 @@ export type ProgrammeTask = {
   hoursPerDay: number;
   entries: number;
   last: { date: string; pct: number; people: number; hoursEach: number; by: string | null; at: string } | null;
+  owner: ActivityOwner | null;
+  noteCount: number;
 };
+
+export type ActivityOwner = { name: string; email: string | null; company: string; setBy: string; at: string };
 
 export type ProgrammeData = {
   today: string;
   canImport: boolean;
   canEnter: boolean;
+  canSetOwner?: boolean;
   project: { id: string; name: string } | null;
   settings: { subRule?: SubRule; excelMapping?: ExcelMapping };
   imports: any[];

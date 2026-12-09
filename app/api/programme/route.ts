@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
-import { CAN_ENTER, CAN_IMPORT, fetchAll, workspaceProject } from "@/lib/programme/server";
+import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, fetchAll, ownerFromRow, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -19,11 +19,12 @@ export async function GET(request: NextRequest) {
     today: todayLondon(),
     canImport: CAN_IMPORT.has(actor.role),
     canEnter: CAN_ENTER.has(actor.role),
+    canSetOwner: CAN_SET_OWNER.has(actor.role),
   };
   if (!project) return NextResponse.json({ ...base, project: null, settings: {}, imports: [], tasks: [], subs: [] });
 
   try {
-    const [tasks, calendars, progress, imports, linkCount] = await Promise.all([
+    const [tasks, calendars, progress, imports, linkCount, owners, notes] = await Promise.all([
       fetchAll<any>((a, b) =>
         admin
           .from("programme_tasks")
@@ -53,7 +54,22 @@ export async function GET(request: NextRequest) {
         .order("created_at", { ascending: false })
         .limit(10),
       admin.from("programme_links").select("id", { count: "exact", head: true }).eq("project_id", project.id),
+      fetchAll<any>((a, b) =>
+        admin
+          .from("programme_task_owners")
+          .select("task_id, accountable_name, accountable_email, company, set_by_name, created_at")
+          .eq("project_id", project.id)
+          .order("created_at", { ascending: false })
+          .range(a, b),
+      ),
+      fetchAll<any>((a, b) =>
+        admin.from("site_notes").select("task_id").eq("org_id", orgId).not("task_id", "is", null).range(a, b),
+      ),
     ]);
+    const ownerOf = new Map<string, any>();
+    for (const o of owners) if (!ownerOf.has(o.task_id)) ownerOf.set(o.task_id, o);
+    const noteCount = new Map<string, number>();
+    for (const n of notes) noteCount.set(n.task_id, (noteCount.get(n.task_id) ?? 0) + 1);
 
     const hpd = new Map<string, number>((calendars.data ?? []).map((c: any) => [c.id, Number(c.hours_per_day)]));
     const latest = new Map<string, any>();
@@ -88,6 +104,8 @@ export async function GET(request: NextRequest) {
         plannedPeople: t.planned_people === null ? null : Number(t.planned_people),
         hoursPerDay: (t.calendar_id && hpd.get(t.calendar_id)) || 8,
         entries: entries.get(t.id) ?? 0,
+        owner: ownerOf.has(t.id) ? ownerFromRow(ownerOf.get(t.id)) : null,
+        noteCount: noteCount.get(t.id) ?? 0,
         last: last
           ? {
               date: last.entry_date,

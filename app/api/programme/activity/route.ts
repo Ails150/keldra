@@ -1,0 +1,118 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { createAdminClient } from "@/lib/supabase/admin";
+import { resolveWorkspace } from "@/lib/auth/workspace";
+import { CAN_ENTER, CAN_SET_OWNER, ownerFromRow, workspaceProject } from "@/lib/programme/server";
+import { todayLondon } from "@/lib/programme/dates";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+
+// GET ?org=&id= — one programme activity for the phone activity screen: its
+// dates, the accountable person and company (with every earlier change), the
+// notes attached to it, and its daily progress entries.
+export async function GET(request: NextRequest) {
+  const ws = await resolveWorkspace(request, request.nextUrl.searchParams.get("org"));
+  if ("error" in ws) return NextResponse.json({ error: ws.error }, { status: ws.status });
+  const { actor, orgId } = ws;
+  const id = request.nextUrl.searchParams.get("id") ?? "";
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return NextResponse.json({ error: "Activity not found." }, { status: 404 });
+
+  const admin = createAdminClient();
+  const project = await workspaceProject(admin, orgId);
+  if (!project) return NextResponse.json({ error: "No project in this workspace." }, { status: 404 });
+
+  const { data: t } = await admin
+    .from("programme_tasks")
+    .select(
+      "id, code, name, wbs_path, sub_company, baseline_start, baseline_finish, planned_start, planned_finish, actual_start, actual_finish, programme_pct, is_critical, is_milestone, removed_at",
+    )
+    .eq("id", id)
+    .eq("project_id", project.id)
+    .maybeSingle<any>();
+  if (!t) return NextResponse.json({ error: "Activity not found in this programme." }, { status: 404 });
+
+  const [owners, notes, progress] = await Promise.all([
+    admin
+      .from("programme_task_owners")
+      .select("accountable_name, accountable_email, company, set_by_name, created_at")
+      .eq("task_id", id)
+      .order("created_at", { ascending: false })
+      .limit(50),
+    admin
+      .from("site_notes")
+      .select("id, author_name, body, input, area, photo_path, flagged_reason, created_at")
+      .eq("org_id", orgId)
+      .eq("task_id", id)
+      .order("created_at", { ascending: false })
+      .limit(100),
+    admin
+      .from("task_progress")
+      .select("entry_date, pct_complete, people, hours_each, entered_by_name, created_at")
+      .eq("task_id", id)
+      .order("created_at", { ascending: false })
+      .limit(30),
+  ]);
+  if (owners.error) return NextResponse.json({ error: `Couldn't load the owner: ${owners.error.message}` }, { status: 500 });
+  if (notes.error) return NextResponse.json({ error: `Couldn't load the notes: ${notes.error.message}` }, { status: 500 });
+
+  const noteRows = (notes.data ?? []) as any[];
+  const promoted = new Map<string, string>();
+  if (noteRows.length) {
+    const { data: bl } = await admin
+      .from("blockers")
+      .select("id, ref_code, source_note_id")
+      .eq("org_id", orgId)
+      .in("source_note_id", noteRows.map((n) => n.id));
+    for (const b of (bl ?? []) as any[]) promoted.set(b.source_note_id, b.ref_code ?? b.id);
+  }
+  const paths = noteRows.map((n) => n.photo_path).filter(Boolean) as string[];
+  const urls = new Map<string, string>();
+  if (paths.length) {
+    const { data: signed } = await admin.storage.from("mer-field-photos").createSignedUrls(paths, 3600);
+    for (const x of signed ?? []) if (x.path && x.signedUrl) urls.set(x.path, x.signedUrl);
+  }
+
+  const history = (owners.data ?? []).map(ownerFromRow);
+  return NextResponse.json({
+    today: todayLondon(),
+    canSetOwner: CAN_SET_OWNER.has(actor.role),
+    canEnter: CAN_ENTER.has(actor.role),
+    activity: {
+      id: t.id,
+      code: t.code,
+      name: t.name,
+      wbs: t.wbs_path,
+      sub: t.sub_company,
+      baselineStart: t.baseline_start,
+      baselineFinish: t.baseline_finish,
+      plannedStart: t.planned_start,
+      plannedFinish: t.planned_finish,
+      actualStart: t.actual_start,
+      actualFinish: t.actual_finish,
+      programmePct: t.programme_pct === null ? null : Number(t.programme_pct),
+      isCritical: t.is_critical,
+      isMilestone: t.is_milestone,
+      removed: !!t.removed_at,
+    },
+    owner: history[0] ?? null,
+    ownerHistory: history,
+    notes: noteRows.map((n) => ({
+      id: n.id,
+      at: n.created_at,
+      author: n.author_name,
+      body: n.body || "(photo)",
+      input: n.input,
+      area: n.area,
+      flagged: n.flagged_reason,
+      blocker: promoted.get(n.id) ?? null,
+      photoUrl: n.photo_path ? urls.get(n.photo_path) ?? null : null,
+    })),
+    progress: ((progress.data ?? []) as any[]).map((p) => ({
+      date: p.entry_date,
+      pct: Number(p.pct_complete),
+      people: Number(p.people),
+      hoursEach: Number(p.hours_each),
+      by: p.entered_by_name,
+      at: p.created_at,
+    })),
+  });
+}

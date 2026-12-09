@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace, actorLabel } from "@/lib/auth/workspace";
 import { cleanText } from "@/lib/blockers/live";
 import { classify } from "@/lib/site-inbox/parse";
+import { workspaceTask } from "@/lib/programme/server";
 
 const PHOTO_BUCKET = "mer-field-photos";
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
@@ -56,6 +57,14 @@ export async function POST(request: NextRequest) {
     .limit(1)
     .maybeSingle<{ id: string }>();
 
+  // Which activity the note is about (optional: empty = the whole day).
+  const taskIdRaw = String(form.get("taskId") ?? "").trim();
+  let task: { id: string; code: string; name: string } | null = null;
+  if (taskIdRaw) {
+    task = project ? await workspaceTask(admin, project.id, taskIdRaw) : null;
+    if (!task) return NextResponse.json({ error: "That activity isn't in this workspace's programme." }, { status: 400 });
+  }
+
   const { data: note, error } = await admin
     .from("site_notes")
     .insert({
@@ -68,6 +77,7 @@ export async function POST(request: NextRequest) {
       area,
       photo_path: photoPath,
       flagged_reason: verdict.kind === "blocker" ? verdict.reason : null,
+      task_id: task?.id ?? null,
     })
     .select("id, created_at")
     .single<{ id: string; created_at: string }>();
@@ -79,5 +89,6 @@ export async function POST(request: NextRequest) {
     savedAt: note.created_at,
     author: actorLabel(actor),
     flagged: verdict.kind === "blocker" ? verdict.reason : null,
+    activity: task ? { id: task.id, code: task.code, name: task.name } : null,
   });
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { orgQuery, useWorkspace, WhoOwnsThis } from "../../_live/live-ui";
+import { useProgramme } from "../../_live/programme-data";
 import { useOrgParam } from "../live-home";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -59,6 +60,23 @@ function NoteForm({ org }: { org: string | null }) {
   const [blockerId, setBlockerId] = useState<string | null>(null);
   const [promoting, setPromoting] = useState(false);
   const [ownerNote, setOwnerNote] = useState<string | null>(null);
+  const { data: programme } = useProgramme(org);
+  const [taskId, setTaskId] = useState("");
+  const [taskSearch, setTaskSearch] = useState("");
+  const [savedActivity, setSavedActivity] = useState<{ id: string; code: string; name: string } | null>(null);
+  useEffect(() => {
+    const t = new URLSearchParams(window.location.search).get("task");
+    if (t) setTaskId(t);
+  }, []);
+  const tasks = (programme?.tasks ?? []).filter((t) => !t.isMilestone);
+  const picked = tasks.find((t) => t.id === taskId) ?? null;
+  const today = programme?.today ?? "";
+  const s = taskSearch.trim().toLowerCase();
+  const taskOptions = s
+    ? tasks.filter((t) => t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)).slice(0, 12)
+    : tasks
+        .filter((t) => !t.actualFinish && (t.last?.pct ?? t.programmePct ?? 0) < 100 && ((t.last?.pct ?? t.programmePct ?? 0) > 0 || !!t.actualStart || (!!t.plannedStart && t.plannedStart <= today)))
+        .slice(0, 12);
 
   useEffect(() => {
     const w = window as any;
@@ -115,15 +133,20 @@ function NoteForm({ org }: { org: string | null }) {
     fd.set("body", text);
     fd.set("input", usedVoice ? "voice" : !text.trim() && photoRef.current ? "photo" : "text");
     fd.set("area", area);
+    if (taskId) fd.set("taskId", taskId);
     if (photoRef.current) fd.set("photo", await downscale(photoRef.current), "photo.jpg");
     const res = await fetch("/api/notes", { method: "POST", body: fd });
-    const data = (await res.json().catch(() => ({}))) as { error?: string; noteId?: string; savedAt?: string; author?: string; flagged?: string | null };
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: string; noteId?: string; savedAt?: string; author?: string; flagged?: string | null;
+      activity?: { id: string; code: string; name: string } | null;
+    };
     setBusy(false);
     if (!res.ok || !data.noteId) {
       setError(data.error ?? "Couldn't save the note.");
       return;
     }
     setSaved({ noteId: data.noteId, at: data.savedAt ?? new Date().toISOString(), author: data.author ?? "", flagged: data.flagged ?? null });
+    setSavedActivity(data.activity ?? null);
   }
 
   async function makeBlocker() {
@@ -147,6 +170,7 @@ function NoteForm({ org }: { org: string | null }) {
 
   function reset() {
     setSaved(null);
+    setSavedActivity(null);
     setBlockerId(null);
     setOwnerNote(null);
     setText("");
@@ -168,6 +192,7 @@ function NoteForm({ org }: { org: string | null }) {
           <p className="mt-1 text-xs text-ink-mid">
             {saved.author} · {new Date(saved.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
           </p>
+          <p className="mt-1 text-xs text-ink">{savedActivity ? `On ${savedActivity.code} ${savedActivity.name}` : "For the whole day"}</p>
         </div>
 
         {saved.flagged && !blockerId && (
@@ -221,6 +246,53 @@ function NoteForm({ org }: { org: string | null }) {
         Add note
       </h1>
       {wsError && <p className="text-sm text-red-600">{wsError}</p>}
+
+      {tasks.length > 0 && (
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-ink-mid">Which activity?</p>
+          {picked ? (
+            <div className="mt-2 flex items-start justify-between gap-2 rounded-xl border border-accent bg-paper-card p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-ink">{picked.name}</p>
+                <p className="text-xs text-ink-mid">{picked.code}{picked.sub && ` · ${picked.sub}`}</p>
+              </div>
+              <button type="button" onClick={() => setTaskId("")} className="shrink-0 text-xs font-semibold text-accent">Change</button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="mt-2 min-h-[44px] w-full rounded-xl border-2 border-accent-deep bg-accent-deep/5 text-sm font-semibold text-accent-deep">
+                ✓ For the whole day
+              </button>
+              <input
+                value={taskSearch}
+                onChange={(e) => setTaskSearch(e.target.value)}
+                placeholder="…or find an activity by ID or name"
+                className="mt-2 min-h-[44px] w-full rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink"
+              />
+              {taskOptions.length > 0 && (
+                <ul className="mt-2 max-h-56 space-y-1 overflow-y-auto">
+                  {!s && <li className="text-[11px] text-ink-mid">In progress or due today:</li>}
+                  {taskOptions.map((t) => (
+                    <li key={t.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTaskId(t.id);
+                          setTaskSearch("");
+                        }}
+                        className="w-full rounded-lg border border-paper-line bg-paper-card px-3 py-2 text-left"
+                      >
+                        <span className="block text-sm text-ink">{t.name}</span>
+                        <span className="block text-[11px] text-ink-mid">{t.code}{t.sub && ` · ${t.sub}`}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+      )}
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-mid">Area or asset</p>
