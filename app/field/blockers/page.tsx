@@ -145,6 +145,9 @@ function LiveBlockersFor({ org }: { org: string | null }) {
         <section className="mt-6 space-y-2">
           <h2 className="text-sm font-semibold text-ink">Held us up: time and man hours held up by company</h2>
           <HeldUpSummary org={org} canAct={ws.role !== "viewer"} />
+          <Link href={`/field/companies${orgQuery(org)}`} className="block text-xs font-medium text-accent">
+            Company names: correct a spelling →
+          </Link>
         </section>
       )}
       <Link

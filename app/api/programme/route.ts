@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
+import { loadCompanyResolver } from "@/lib/org/companies";
 import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, currentPlan, fetchAll, forecastFor, ownerFromRow, projectNonWorking, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
@@ -78,6 +79,8 @@ export async function GET(request: NextRequest) {
     for (const p of plans) if (!planOf.has(p.task_id)) planOf.set(p.task_id, p);
     const today = base.today;
     const off = projectNonWorking(project.programme_settings, today);
+    // Per-company views use the company each owner belongs to now (after name corrections).
+    const companies = await loadCompanyResolver(admin, orgId);
     const { data: calRows } = await admin
       .from("site_calendar_changes")
       .select("summary, changed_by_name, created_at")
@@ -130,7 +133,7 @@ export async function GET(request: NextRequest) {
         plannedPeople: t.planned_people === null ? null : Number(t.planned_people),
         hoursPerDay: (t.calendar_id && hpd.get(t.calendar_id)) || 8,
         entries: entries.get(t.id) ?? 0,
-        owner: ownerOf.has(t.id) ? ownerFromRow(ownerOf.get(t.id)) : null,
+        owner: ownerOf.has(t.id) ? ownerFromRow(ownerOf.get(t.id), companies) : null,
         noteCount: noteCount.get(t.id) ?? 0,
         plan,
         forecast,

@@ -10,7 +10,8 @@
 --
 -- Changes no existing rows. Copies any companies already added through the
 -- app (org_config.config.companies — none on 10 Dec) into the table, keeping
--- who added them and when; org_config itself is left as it is.
+-- who added them and when; org_config itself is left as it is. Safe to run
+-- again: a second run only copies companies added in the old settings since.
 
 create or replace function public.company_key(n text)
 returns text language sql immutable as $$
@@ -26,7 +27,7 @@ create table if not exists public.workspace_companies (
   org_id         uuid not null references public.organisations(id) on delete cascade,
   name           text not null check (length(btrim(name)) between 1 and 120),
   name_key       text generated always as (public.company_key(name)) stored,
-  source         text not null default 'added' check (source in ('added', 'first_use', 'copied')),
+  source         text not null default 'added' check (source in ('added', 'first_use', 'copied', 'correction')),
   added_by_user  uuid references auth.users(id),
   added_by_name  text not null,
   created_at     timestamptz not null default now(),
@@ -58,6 +59,91 @@ drop policy if exists workspace_companies_select on public.workspace_companies;
 create policy workspace_companies_select on public.workspace_companies for select to authenticated
   using (public.is_superadmin() or org_id = public.auth_org_id());
 
+-- Section 2: company name corrections. Append-only rows linking an old name
+-- to the new one, with who and when. Totals and duplicate checks treat both as
+-- one company; nothing is edited or deleted. A later correction of the same old
+-- name replaces the earlier one going forward (both are kept). A correction
+-- can't loop back on itself.
+
+create table if not exists public.workspace_company_corrections (
+  id                 uuid primary key default gen_random_uuid(),
+  org_id             uuid not null references public.organisations(id) on delete cascade,
+  from_name          text not null check (length(btrim(from_name)) between 1 and 120),
+  from_key           text generated always as (public.company_key(from_name)) stored,
+  to_name            text not null check (length(btrim(to_name)) between 1 and 120),
+  to_key             text generated always as (public.company_key(to_name)) stored,
+  reason             text check (reason is null or length(reason) <= 300),
+  corrected_by_user  uuid references auth.users(id),
+  corrected_by_name  text not null,
+  created_at         timestamptz not null default now(),
+  constraint workspace_company_corrections_keys check (
+    length(public.company_key(from_name)) > 0 and length(public.company_key(to_name)) > 0
+    and public.company_key(from_name) <> public.company_key(to_name))
+);
+create index if not exists workspace_company_corrections_from_idx
+  on public.workspace_company_corrections(org_id, from_key, created_at desc);
+
+create or replace function public.workspace_company_corrections_guard()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'workspace_company_corrections is append-only';
+  end if;
+  if tg_op = 'DELETE' and current_user in ('authenticated', 'anon', 'service_role') then
+    raise exception 'workspace_company_corrections is append-only — corrections cannot be deleted';
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+drop trigger if exists workspace_company_corrections_guard_trg on public.workspace_company_corrections;
+create trigger workspace_company_corrections_guard_trg
+  before update or delete on public.workspace_company_corrections
+  for each row execute function public.workspace_company_corrections_guard();
+
+revoke all on public.workspace_company_corrections from anon, authenticated;
+grant select on public.workspace_company_corrections to authenticated;
+grant all on public.workspace_company_corrections to service_role;
+alter table public.workspace_company_corrections enable row level security;
+drop policy if exists workspace_company_corrections_select on public.workspace_company_corrections;
+create policy workspace_company_corrections_select on public.workspace_company_corrections for select to authenticated
+  using (public.is_superadmin() or org_id = public.auth_org_id());
+
+-- Record a correction: one at a time per workspace, refused if the new name
+-- leads back to the old one, and the new name is put on the company list.
+create or replace function public.record_company_correction(
+  p_org uuid, p_from text, p_to text, p_reason text, p_user uuid, p_user_name text
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_from text := public.company_key(p_from);
+  v_key  text := public.company_key(p_to);
+  v_next text;
+  v_id   uuid;
+  i      int := 0;
+begin
+  if length(v_from) = 0 or length(v_key) = 0 then raise exception 'Give both names'; end if;
+  if v_from = v_key then raise exception 'Those are already the same company'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 3));
+  loop
+    select c.to_key into v_next
+      from public.workspace_company_corrections c
+     where c.org_id = p_org and c.from_key = v_key
+     order by c.created_at desc limit 1;
+    exit when not found;
+    if v_next = v_from then raise exception 'That correction would loop back to "%"', btrim(p_from); end if;
+    v_key := v_next;
+    i := i + 1;
+    if i > 100 then raise exception 'Correction chain too long'; end if;
+  end loop;
+  insert into public.workspace_company_corrections (org_id, from_name, to_name, reason, corrected_by_user, corrected_by_name)
+  values (p_org, btrim(p_from), btrim(p_to), nullif(btrim(coalesce(p_reason, '')), ''), p_user, p_user_name)
+  returning id into v_id;
+  insert into public.workspace_companies (org_id, name, source, added_by_user, added_by_name)
+  values (p_org, btrim(p_to), 'correction', p_user, p_user_name)
+  on conflict (org_id, name_key) do nothing;
+  return v_id;
+end $$;
+revoke all on function public.record_company_correction(uuid, text, text, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.record_company_correction(uuid, text, text, text, uuid, text) to service_role;
+
 -- Copy companies already added through the app (none on 10 Dec).
 insert into public.workspace_companies (org_id, name, source, added_by_name, created_at)
 select c.org_id, btrim(e->>'name'), 'copied', coalesce(nullif(e->>'addedBy', ''), 'Unknown'),
@@ -69,15 +155,21 @@ on conflict (org_id, name_key) do nothing;
 
 notify pgrst, 'reload schema';
 
--- Check row (section 1). Expect: companies_table 1, companies_guard 1, key_function 1, unique_key 1,
---   key_test true, copied_rows 0, ardmac_rows 0
+-- Check row. Expect: companies_table 1, companies_guard 1, key_function 1, unique_key 1,
+--   key_test true, corrections_table 1, corrections_guard 1, correction_function 1,
+--   copied_rows 0, correction_rows 0, ardmac_rows 0
 select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_companies') as companies_table,
   (select count(*) from pg_trigger where tgname = 'workspace_companies_guard_trg' and tgenabled = 'O') as companies_guard,
   (select count(*) from pg_proc where proname = 'company_key') as key_function,
   (select count(*) from pg_indexes where indexname = 'workspace_companies_org_key') as unique_key,
   (public.company_key('ACME Ducting Ltd.') = 'acme ducting' and public.company_key('Hart & Sons') = 'hart and sons'
+     and public.company_key(' O''Neill  Fit-Out Limited ') = 'o neill fit out'
      and public.company_key('Acme Duct') <> public.company_key('Acme Ducting')) as key_test,
+  (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_company_corrections') as corrections_table,
+  (select count(*) from pg_trigger where tgname = 'workspace_company_corrections_guard_trg' and tgenabled = 'O') as corrections_guard,
+  (select count(*) from pg_proc where proname = 'record_company_correction') as correction_function,
   (select count(*) from public.workspace_companies where source = 'copied') as copied_rows,
+  (select count(*) from public.workspace_company_corrections) as correction_rows,
   (select count(*) from public.workspace_companies w join public.organisations o on o.id = w.org_id
      where o.name ilike '%ardmac%') as ardmac_rows;

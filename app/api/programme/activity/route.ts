@@ -1,4 +1,5 @@
 import { listHeldUp } from "@/lib/blockers/held-up";
+import { loadCompanyResolver } from "@/lib/org/companies";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
@@ -84,9 +85,10 @@ export async function GET(request: NextRequest) {
     for (const x of signed ?? []) if (x.path && x.signedUrl) urls.set(x.path, x.signedUrl);
   }
 
-  const history = (owners.data ?? []).map(ownerFromRow);
+  const companies = await loadCompanyResolver(admin, orgId);
+  const history = (owners.data ?? []).map((r) => ownerFromRow(r, companies));
   // "Held us up" records on this activity (read-only, newest day first).
-  const heldUp = (await listHeldUp(admin, orgId)).filter((r) => r.task?.id === t.id);
+  const heldUp = (await listHeldUp(admin, orgId, { resolver: companies })).filter((r) => r.task?.id === t.id);
   return NextResponse.json({
     today,
     plan,

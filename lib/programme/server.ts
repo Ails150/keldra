@@ -1,4 +1,5 @@
 import "server-only";
+import type { CompanyResolver } from "@/lib/org/company-resolve";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Forecast, ForecastEntry } from "./forecast";
 import { forecastActivity } from "./forecast";
@@ -48,13 +49,18 @@ export type ActivityOwner = {
   at: string;
   /** What was picked when this was set in bulk, e.g. "WBS group: Construction / COLO L2". */
   batch: string | null;
+  /** The name it was saved with, when that company's name has since been corrected. */
+  savedCompany?: string;
 };
 
-export function ownerFromRow(r: any): ActivityOwner {
+/** With a company resolver, the company shown is the one it belongs to now (after name corrections). */
+export function ownerFromRow(r: any, resolver?: CompanyResolver): ActivityOwner {
+  const now = resolver ? resolver.name(r.company) : r.company;
   return {
     name: r.accountable_name,
     email: r.accountable_email ?? null,
-    company: r.company,
+    company: now,
+    ...(now !== r.company ? { savedCompany: r.company } : {}),
     setBy: r.set_by_name,
     at: r.created_at,
     batch: r.batch_label ?? null,

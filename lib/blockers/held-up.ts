@@ -5,6 +5,8 @@ import { assignOwner, createLiveBlocker } from "@/lib/blockers/live";
 import { workspaceProject } from "@/lib/programme/server";
 import { addDays, todayLondon } from "@/lib/programme/dates";
 import { DEFAULT_HOURS_PER_DAY, heldAmounts } from "./held-up-math";
+import { loadCompanyResolver } from "@/lib/org/companies";
+import type { CompanyResolver } from "@/lib/org/company-resolve";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -50,6 +52,7 @@ export type HeldUpRecord = {
   manHours: number | null;
   ownerName: string;
   ownerCompany: string;
+  savedCompany: string;
   ownerEmail: string | null;
   whatHeldUp: string | null;
   task: { id: string; code: string; name: string } | null;
@@ -105,14 +108,18 @@ export async function saveHeldUp(admin: Admin, i: HeldUpInput): Promise<SaveResu
 
   // Same company, same day, same activity (or both without one) → warn first.
   if (!i.confirmDuplicate) {
+    // Old and corrected names count as one company.
+    const resolver = await loadCompanyResolver(admin, i.orgId);
     let q = admin
       .from("held_up_records")
       .select("saved_by_name, created_at, owner_company, blocker_id")
       .eq("org_id", i.orgId)
-      .eq("happened_on", i.happenedOn)
-      .ilike("owner_company", i.ownerCompany.replace(/[%_\\]/g, (c) => `\\${c}`));
+      .eq("happened_on", i.happenedOn);
     q = i.taskId ? q.eq("task_id", i.taskId) : q.is("task_id", null);
-    const { data: dup } = await q.order("created_at", { ascending: true }).limit(1).maybeSingle();
+    const { data: sameDay, error: dupErr } = await q.order("created_at", { ascending: true }).limit(500);
+    if (dupErr) return { ok: false, error: `Couldn't check for duplicates: ${dupErr.message}`, status: 500 };
+    const want = resolver.key(i.ownerCompany);
+    const dup = ((sameDay ?? []) as any[]).find((r) => resolver.key(r.owner_company) === want);
     if (dup) {
       const { data: dupBlk } = await admin.from("blockers").select("ref_code").eq("id", dup.blocker_id).maybeSingle();
       return { ok: false, duplicate: { by: dup.saved_by_name, at: dup.created_at, ref: dupBlk?.ref_code ?? null } };
@@ -170,7 +177,11 @@ export async function saveHeldUp(admin: Admin, i: HeldUpInput): Promise<SaveResu
   return { ok: true, record: rec };
 }
 
-export async function listHeldUp(admin: Admin, orgId: string, opts: { id?: string } = {}): Promise<HeldUpRecord[]> {
+export async function listHeldUp(
+  admin: Admin,
+  orgId: string,
+  opts: { id?: string; resolver?: CompanyResolver } = {},
+): Promise<HeldUpRecord[]> {
   let q = admin
     .from("held_up_records")
     .select(
@@ -186,6 +197,7 @@ export async function listHeldUp(admin: Admin, orgId: string, opts: { id?: strin
   const rows = (data ?? []) as any[];
   if (!rows.length) return [];
 
+  const resolver = opts.resolver ?? (await loadCompanyResolver(admin, orgId));
   const ids = rows.map((r) => r.id);
   const [blk, tasks, ongoing] = await Promise.all([
     admin.from("blockers").select("id, ref_code, description, title").in("id", rows.map((r) => r.blocker_id)),
@@ -213,7 +225,9 @@ export async function listHeldUp(admin: Admin, orgId: string, opts: { id?: strin
       menAffected: r.men_affected === null ? null : Number(r.men_affected),
       manHours: r.man_hours === null ? null : Number(r.man_hours),
       ownerName: r.owner_name,
-      ownerCompany: r.owner_company,
+      // The company now (after any name correction); the record keeps the name it was saved with.
+      ownerCompany: resolver.name(r.owner_company),
+      savedCompany: r.owner_company,
       ownerEmail: r.owner_email,
       whatHeldUp: r.what_held_up,
       task: t ? { id: t.id, code: t.code, name: t.name } : null,

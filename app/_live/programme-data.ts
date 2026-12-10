@@ -50,7 +50,7 @@ export function progressPct(t: ProgrammeTask): number {
   return t.last?.pct ?? t.programmePct ?? 0;
 }
 
-export type ActivityOwner = { name: string; email: string | null; company: string; setBy: string; at: string; batch?: string | null };
+export type ActivityOwner = { name: string; email: string | null; company: string; savedCompany?: string; setBy: string; at: string; batch?: string | null };
 
 export type ProgrammeData = {
   today: string;

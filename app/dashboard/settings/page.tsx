@@ -6,6 +6,7 @@ import CommercialsEditor from "./commercials-editor";
 import { CopyAddress } from "../../_live/live-ui";
 import { OutlookRuleSteps } from "../../_live/outlook-steps";
 import WorkspaceSettings from "./workspace-settings";
+import { CompanyNames } from "../../_live/company-names";
 
 // Org settings — org-admin self-serve. The org's forwarding address (with a
 // copy button), then commercials (cost-of-delay).
@@ -61,6 +62,20 @@ export default async function SettingsPage() {
         )}
       </section>
       {state.profile.role === "org_admin" && <WorkspaceSettings />}
+      {!isSuper && (
+      <section className="mx-auto max-w-2xl px-8 pt-10">
+        <h2 className="font-[family-name:var(--font-fraunces)] font-semibold text-ink" style={{ fontSize: 22 }}>
+          Companies
+        </h2>
+        <p className="mt-1 text-sm text-ink-mid">
+          One name per company, used for owners, held-up records and per-company totals. Correcting a name keeps a record of
+          who changed it and when; nothing is edited or deleted.
+        </p>
+        <div className="mt-3">
+          <CompanyNames />
+        </div>
+      </section>
+      )}
       <CommercialsEditor />
     </>
   );

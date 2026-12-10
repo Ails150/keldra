@@ -24,6 +24,8 @@ export type HeldUpRecord = {
   manHours: number | null;
   ownerName: string;
   ownerCompany: string;
+  /** The company name the record was saved with, if since corrected. */
+  savedCompany?: string;
   ownerEmail: string | null;
   whatHeldUp: string | null;
   task: { id: string; code: string; name: string } | null;
@@ -93,6 +95,7 @@ export function HeldUpCard({ org, record, canAct, onChanged }: { org?: string | 
       {r.whatHeldUp && <p className="mt-1 text-xs text-ink-mid">Held up: {r.whatHeldUp}</p>}
       <p className="mt-1 text-xs text-ink-mid">
         Owner: {r.ownerName} · {r.ownerCompany}
+        {r.savedCompany && companyKey(r.savedCompany) !== companyKey(r.ownerCompany) ? ` (saved as "${r.savedCompany}")` : ""}
       </p>
       <p className="mt-1 text-xs text-ink-mid">
         Saved by {r.savedBy}, {fmtAt(r.savedAt)}
