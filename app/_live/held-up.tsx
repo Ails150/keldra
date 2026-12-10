@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { companyKey } from "@/lib/org/company-key";
 
 /* "Held us up on a day": a hold-up that has already happened. Shown on the
    "Blocker made. Who owns this?" screen next to "Needed by a date". Saved once,
@@ -154,6 +155,33 @@ export function HeldUpForm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dup, setDup] = useState<{ by: string; at: string; ref: string | null } | null>(null);
+  // Company: picked from the workspace's list, or added once as new.
+  const [companies, setCompanies] = useState<string[] | null>(null);
+  const [company, setCompany] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [newName, setNewName] = useState("");
+  useEffect(() => {
+    (async () => {
+      const res = await fetch(`/api/companies${org ? `?org=${encodeURIComponent(org)}` : ""}`);
+      const d = (await res.json().catch(() => ({}))) as { companies?: string[] };
+      const list = d.companies ?? [];
+      setCompanies(list);
+      const hit = list.find((c) => companyKey(c) === companyKey(owner.company));
+      if (hit) setCompany(hit);
+    })();
+    // Only on first load: later owner-name picks are handled below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org]);
+  useEffect(() => {
+    if (!companies || !owner.company.trim()) return;
+    const hit = companies.find((c) => companyKey(c) === companyKey(owner.company));
+    if (hit) {
+      setCompany(hit);
+      setAdding(false);
+    }
+  }, [owner.company, companies]);
+  const sameAs = adding && newName.trim() ? (companies ?? []).find((c) => companyKey(c) === companyKey(newName)) ?? null : null;
+  const chosen = adding ? (sameAs ?? newName.trim()) : company;
 
   useEffect(() => {
     if (q.trim().length < 2) return setHits([]);
@@ -171,12 +199,12 @@ export function HeldUpForm({
     if (!(v > 0)) return null;
     const hours = unit === "hours" ? v : v * 8;
     const days = hours / 8;
-    const company = owner.company.trim() || "this company";
+    const companyName = chosen || "this company";
     const mh = m && m > 0 ? `${n1(hours * m)} man hours held up` : "man hours not counted (men not recorded)";
-    return `Counts as about ${plural(days, "day")} time held up and ${mh} for ${company}. Not chased: it has already happened.`;
-  }, [v, unit, m, owner.company]);
+    return `Counts as about ${plural(days, "day")} time held up and ${mh} for ${companyName}. Not chased: it has already happened.`;
+  }, [v, unit, m, chosen]);
   const daysAfter = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${happenedOn}T00:00:00Z`)) / 86400000);
-  const ready = owner.name.trim() && owner.company.trim() && v > 0 && happenedOn && happenedOn <= today && (m === null || (Number.isInteger(m) && m > 0));
+  const ready = owner.name.trim() && chosen && v > 0 && happenedOn && happenedOn <= today && (m === null || (Number.isInteger(m) && m > 0));
 
   async function save(confirmDuplicate = false) {
     if (!ready || busy) return;
@@ -189,7 +217,8 @@ export function HeldUpForm({
         org: org ?? undefined,
         blockerId,
         name: owner.name,
-        company: owner.company,
+        company: chosen,
+        newCompany: adding && !sameAs,
         email: owner.email,
         happenedOn,
         value: v,
@@ -210,6 +239,45 @@ export function HeldUpForm({
 
   return (
     <div className="space-y-2">
+      <div className="text-xs text-ink-mid">
+        Company
+        {companies === null ? (
+          <p className="mt-1 text-xs">Loading companies…</p>
+        ) : adding ? (
+          <>
+            <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="New company name" className={`${input} mt-1`} />
+            {sameAs ? (
+              <p className="mt-1 text-[11px] text-ink">Already on the list as &quot;{sameAs}&quot;. That one will be used.</p>
+            ) : (
+              newName.trim() && <p className="mt-1 text-[11px]">Added to the company list once, with your name, when you save.</p>
+            )}
+            {companies.length > 0 && (
+              <button type="button" onClick={() => setAdding(false)} className="mt-1 text-xs font-semibold text-accent-deep">
+                Pick from the list instead
+              </button>
+            )}
+          </>
+        ) : (
+          <select
+            value={company}
+            onChange={(e) => {
+              if (e.target.value === "__new__") {
+                setAdding(true);
+                setNewName("");
+              } else setCompany(e.target.value);
+            }}
+            className={`${input} mt-1`}
+          >
+            <option value="">Pick a company…</option>
+            {companies.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+            <option value="__new__">+ Add a new company</option>
+          </select>
+        )}
+      </div>
       <label className="block text-xs text-ink-mid">
         Day it happened
         <input type="date" max={today} value={happenedOn} onChange={(e) => setHappenedOn(e.target.value)} className={`${input} mt-1`} />
@@ -283,7 +351,7 @@ export function HeldUpForm({
             {dup.ref ? ` (${dup.ref})` : ""}, {fmtAt(dup.at)}
           </p>
           <p className="text-xs text-ink-mid">
-            {owner.company} already has a held-up record on {fmtDay(happenedOn)} for {task ? "this activity" : "no activity"}. Save anyway?
+            {chosen} already has a held-up record on {fmtDay(happenedOn)} for {task ? "this activity" : "no activity"}. Save anyway?
           </p>
           <div className="flex gap-2">
             <button type="button" onClick={() => save(true)} disabled={busy} className="min-h-[44px] flex-1 rounded-xl bg-accent-deep text-sm font-semibold text-paper disabled:opacity-50">
@@ -304,7 +372,7 @@ export function HeldUpForm({
           {busy ? "Saving…" : "Save held-up record"}
         </button>
       )}
-      {!owner.company.trim() && <p className="text-[11px] text-ink-mid">Add the company: time held up is counted per company.</p>}
+      {!chosen && <p className="text-[11px] text-ink-mid">Pick the company: time held up is counted per company.</p>}
       {error && <p className="text-sm text-red-600">{error}</p>}
     </div>
   );

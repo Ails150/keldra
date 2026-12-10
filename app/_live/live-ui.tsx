@@ -266,7 +266,9 @@ export function WhoOwnsThis({
           </option>
         ))}
       </datalist>
-      <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company" className={input} />
+      {mode !== "held_up" && (
+        <input value={company} onChange={(e) => setCompany(e.target.value)} placeholder="Company" className={input} />
+      )}
       <input
         type="email"
         inputMode="email"
