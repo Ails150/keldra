@@ -1,4 +1,6 @@
 import { listHeldUp } from "@/lib/blockers/held-up";
+import { loadActivityTag, unlinkedTags } from "@/lib/assets/activity-tag";
+import { canWrite } from "@/lib/auth/profile";
 import { loadCompanyResolver } from "@/lib/org/companies";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -89,6 +91,28 @@ export async function GET(request: NextRequest) {
   const history = (owners.data ?? []).map((r) => ownerFromRow(r, companies));
   // "Held us up" records on this activity (read-only, newest day first).
   const heldUp = (await listHeldUp(admin, orgId, { resolver: companies })).filter((r) => r.task?.id === t.id);
+  // Slice 3: open blockers on this activity, and its Red / Yellow / Green tag.
+  const { data: blk, error: blkErr } = await admin
+    .from("blockers")
+    .select("id, ref_code, title, description, current_owner, current_owner_org, needed_by, state, status, kind, raised_date")
+    .eq("org_id", orgId)
+    .eq("programme_task_id", t.id)
+    .order("raised_date", { ascending: false })
+    .limit(200);
+  if (blkErr) return NextResponse.json({ error: `Couldn't load the hold-ups: ${blkErr.message}` }, { status: 500 });
+  const holdUps = ((blk ?? []) as any[])
+    .filter((b) => b.kind !== "held_up" && b.state !== "closed" && b.status !== "closed" && b.status !== "resolved")
+    .map((b) => ({
+      id: b.id,
+      ref: b.ref_code ?? null,
+      what: String(b.description || b.title || "Blocker"),
+      owner: b.current_owner ?? null,
+      company: b.current_owner_org ? companies.name(b.current_owner_org) : null,
+      neededBy: b.needed_by ? String(b.needed_by).slice(0, 10) : null,
+      overdue: !!b.needed_by && String(b.needed_by).slice(0, 10) < today,
+      escalated: b.state === "escalated",
+    }));
+  const [tag, freeTags] = await Promise.all([loadActivityTag(admin, orgId, t.id), unlinkedTags(admin, orgId)]);
   return NextResponse.json({
     today,
     plan,
@@ -96,6 +120,10 @@ export async function GET(request: NextRequest) {
     programmeQty: t.quantity === null ? null : { qty: Number(t.quantity), unit: t.unit ?? null },
     forecast,
     heldUp,
+    holdUps,
+    tag,
+    freeTags,
+    canTag: canWrite(actor.role),
     canSetOwner: CAN_SET_OWNER.has(actor.role),
     canEnter: CAN_ENTER.has(actor.role),
     activity: {

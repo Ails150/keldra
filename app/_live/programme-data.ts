@@ -40,6 +40,10 @@ export type ProgrammeTask = {
   /** Planned quantity in use: Johnny's (phone) or else the programme's own. Null → entries use % complete. */
   plan: ActivityPlan | null;
   forecast: Forecast;
+  /** Open blockers linked to this activity (slice 3). */
+  holdUps?: { open: number; overdue: number };
+  /** Its Red / Yellow / Green tag, if any. */
+  tag?: { tag: "red" | "yellow" | "green"; status: string } | null;
 };
 
 export type ActivityPlan = { qty: number; unit: string; source: "phone" | "programme"; setBy: string | null; at: string | null };

@@ -21,7 +21,7 @@ export async function POST(request: NextRequest) {
   const admin = createAdminClient();
   const { data: note } = await admin
     .from("site_notes")
-    .select("id, body, area, photo_path, author_name, flagged_reason, created_at")
+    .select("id, body, area, photo_path, author_name, flagged_reason, created_at, task_id")
     .eq("id", String(body.noteId ?? ""))
     .eq("org_id", orgId)
     .maybeSingle<{
@@ -32,6 +32,7 @@ export async function POST(request: NextRequest) {
       author_name: string;
       flagged_reason: string | null;
       created_at: string;
+      task_id: string | null;
     }>();
   if (!note) return NextResponse.json({ error: "Note not found in this workspace." }, { status: 404 });
 
@@ -52,6 +53,8 @@ export async function POST(request: NextRequest) {
       photoPath: note.photo_path,
       source: "note",
       sourceNoteId: note.id,
+      // A blocker made from a note on an activity holds up that activity.
+      programmeTaskId: note.task_id,
       raisedBy: note.author_name,
       eventPayload: { note_id: note.id, note_at: note.created_at, reason: note.flagged_reason, promoted_by: actor.userId },
     });

@@ -258,6 +258,7 @@ export async function continueAsBlocker(
     holdsUp: rec.whatHeldUp ?? (rec.task ? `${rec.task.code} ${rec.task.name}` : null),
     neededBy: opts.neededBy,
     source: "phone",
+    programmeTaskId: rec.task?.id ?? null,
     raisedBy: opts.actor,
     eventPayload: { continues_held_up_id: rec.id, continues_ref: rec.ref, counts_from: today },
   });

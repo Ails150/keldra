@@ -69,6 +69,8 @@ export type NewBlocker = {
   photoPath?: string | null;
   source: "email" | "phone" | "unfiled" | "note";
   sourceNoteId?: string | null;
+  /** The programme activity it holds up (slice 3). */
+  programmeTaskId?: string | null;
   raisedBy: string;
   eventPayload?: Record<string, unknown>;
 };
@@ -92,6 +94,7 @@ export async function createLiveBlocker(admin: Admin, b: NewBlocker): Promise<{ 
         photo_path: b.photoPath ?? null,
         source: b.source,
         ...(b.sourceNoteId ? { source_note_id: b.sourceNoteId } : {}),
+        ...(b.programmeTaskId ? { programme_task_id: b.programmeTaskId } : {}),
         ref_code: refCode,
         state: "unowned",
         status: "open",
@@ -110,7 +113,12 @@ export async function createLiveBlocker(admin: Admin, b: NewBlocker): Promise<{ 
         orgId: b.orgId,
         eventType: "raised",
         actor: b.raisedBy,
-        payload: { source: b.source, ref_code: refCode, ...(b.eventPayload ?? {}) },
+        payload: {
+          source: b.source,
+          ref_code: refCode,
+          ...(b.programmeTaskId ? { programme_task_id: b.programmeTaskId } : {}),
+          ...(b.eventPayload ?? {}),
+        },
       });
       return { id: data.id, refCode };
     }

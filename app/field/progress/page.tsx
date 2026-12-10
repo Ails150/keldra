@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Link from "next/link";
+import { TagChip } from "../../_live/activity-tag";
 import { orgQuery } from "../../_live/live-ui";
 import { progressPct, useProgramme, type ProgrammeTask } from "../../_live/programme-data";
 import { forecastLine } from "../../_live/forecast-view";
@@ -199,6 +200,18 @@ function TaskRow({
             {t.owner ? `${t.owner.name} · ${t.owner.company}` : "No owner"}
             {t.noteCount > 0 && <span className="font-normal text-ink-mid"> · {t.noteCount} note{t.noteCount === 1 ? "" : "s"}</span>}
           </p>
+          {((t.holdUps?.open ?? 0) > 0 || t.tag) && (
+            <p className="mt-0.5 flex items-center gap-1 text-xs">
+              {(t.holdUps?.open ?? 0) > 0 && (
+                <span className={`font-semibold ${(t.holdUps?.overdue ?? 0) > 0 ? "text-red-700" : "text-amber-800"}`}>
+                  {t.holdUps!.open} open hold-up{t.holdUps!.open === 1 ? "" : "s"}
+                  {(t.holdUps?.overdue ?? 0) > 0 ? ` (${t.holdUps!.overdue} past date)` : ""}
+                </span>
+              )}
+              {(t.holdUps?.open ?? 0) > 0 && t.tag && <span className="text-ink-mid">·</span>}
+              {t.tag && <TagChip tag={t.tag.tag} />}
+            </p>
+          )}
         </div>
         <div className="shrink-0 text-right">
           <p className="text-lg font-semibold text-ink">{currentPct(t)}%</p>

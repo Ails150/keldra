@@ -240,6 +240,19 @@ end $$;
 revoke all on function public.reverse_company_correction(uuid, uuid, text, uuid, text) from public, anon, authenticated;
 grant execute on function public.reverse_company_correction(uuid, uuid, text, uuid, text) to service_role;
 
+-- Section 4: blockers and Red/Yellow/Green tags on programme activities.
+-- A blocker or tag points at the activity it holds up. Linking and unlinking
+-- are recorded in the existing hash-chained histories (blocker_events,
+-- asset_tag_events); these columns only hold the current link. One tag per
+-- activity.
+alter table public.blockers
+  add column if not exists programme_task_id uuid references public.programme_tasks(id) on delete set null;
+create index if not exists blockers_programme_task_idx on public.blockers(programme_task_id) where programme_task_id is not null;
+
+alter table public.asset_tags
+  add column if not exists programme_task_id uuid references public.programme_tasks(id) on delete set null;
+create unique index if not exists asset_tags_programme_task_key on public.asset_tags(programme_task_id) where programme_task_id is not null;
+
 -- Copy companies already added through the app (none on 10 Dec).
 insert into public.workspace_companies (org_id, name, source, added_by_name, created_at)
 select c.org_id, btrim(e->>'name'), 'copied', coalesce(nullif(e->>'addedBy', ''), 'Unknown'),
@@ -254,6 +267,7 @@ notify pgrst, 'reload schema';
 -- Check row. Expect: companies_table 1, companies_guard 1, key_function 1, unique_key 1,
 --   key_test true, corrections_table 1, corrections_guard 1, correction_function 1,
 --   reversals_table 1, reversals_guard 1, reversal_function 1,
+--   blocker_activity_column 1, tag_activity_column 1, one_tag_per_activity 1,
 --   copied_rows 0, correction_rows 0, reversal_rows 0, ardmac_rows 0
 select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_companies') as companies_table,
@@ -269,6 +283,9 @@ select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_company_correction_reversals') as reversals_table,
   (select count(*) from pg_trigger where tgname = 'workspace_company_correction_reversals_guard_trg' and tgenabled = 'O') as reversals_guard,
   (select count(*) from pg_proc where proname = 'reverse_company_correction') as reversal_function,
+  (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'blockers' and column_name = 'programme_task_id') as blocker_activity_column,
+  (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'asset_tags' and column_name = 'programme_task_id') as tag_activity_column,
+  (select count(*) from pg_indexes where indexname = 'asset_tags_programme_task_key') as one_tag_per_activity,
   (select count(*) from public.workspace_companies where source = 'copied') as copied_rows,
   (select count(*) from public.workspace_company_corrections) as correction_rows,
   (select count(*) from public.workspace_company_correction_reversals) as reversal_rows,

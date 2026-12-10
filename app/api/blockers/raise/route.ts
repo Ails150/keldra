@@ -3,6 +3,7 @@ import { randomUUID } from "crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace, actorLabel } from "@/lib/auth/workspace";
 import { assignOwner, cleanDate, cleanEmail, cleanText, createLiveBlocker, BLOCKER_TYPES } from "@/lib/blockers/live";
+import { activityInWorkspace } from "@/lib/blockers/activity-link";
 
 const PHOTO_BUCKET = "mer-field-photos";
 const MAX_PHOTO_BYTES = 8 * 1024 * 1024;
@@ -38,6 +39,10 @@ export async function POST(request: NextRequest) {
   }
 
   const admin = createAdminClient();
+  // Optional: the programme activity it holds up.
+  const taskIdRaw = String(form.get("taskId") ?? "").trim();
+  const activity = taskIdRaw ? await activityInWorkspace(admin, orgId, taskIdRaw) : null;
+  if (taskIdRaw && !activity) return NextResponse.json({ error: "That activity isn't in this programme." }, { status: 404 });
 
   let photoPath: string | null = null;
   const photo = form.get("photo");
@@ -65,6 +70,7 @@ export async function POST(request: NextRequest) {
       neededBy,
       photoPath,
       source: "phone",
+      programmeTaskId: activity?.id ?? null,
       raisedBy: actorLabel(actor),
     });
   } catch (err) {

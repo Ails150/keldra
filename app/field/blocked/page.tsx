@@ -1,5 +1,6 @@
 "use client";
 
+import { ActivityPicker, type PickedActivity } from "../../_live/activity-picker";
 import { useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { orgQuery, useWorkspace } from "../../_live/live-ui";
@@ -57,6 +58,7 @@ function Form({ org }: { org: string | null }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ ref: string; note: string } | null>(null);
+  const [activity, setActivity] = useState<PickedActivity | null>(null);
 
   const input =
     "w-full min-h-[48px] rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink outline-none focus:border-accent";
@@ -92,6 +94,7 @@ function Form({ org }: { org: string | null }) {
     fd.set("where", where);
     if (type) fd.set("type", type);
     fd.set("neededBy", neededBy);
+    if (activity) fd.set("taskId", activity.id);
     fd.set("ownerName", ownerName);
     fd.set("ownerCompany", ownerCompany);
     fd.set("ownerEmail", ownerEmail);
@@ -109,6 +112,7 @@ function Form({ org }: { org: string | null }) {
   function reset() {
     setDone(null);
     setWhat("");
+    setActivity(null);
     setWhere("");
     setType(null);
     setNeededBy("");
@@ -172,6 +176,8 @@ function Form({ org }: { org: string | null }) {
           ))}
         </datalist>
       </div>
+
+      {ws?.project && <ActivityPicker org={org} value={activity} onChange={setActivity} label="Which activity does it hold up? (optional)" />}
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-mid">Type</p>

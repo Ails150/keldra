@@ -6,6 +6,7 @@ import { orgQuery } from "../../_live/live-ui";
 import { useOrgParam } from "../live-home";
 import { ForecastCard } from "../../_live/forecast-view";
 import { HeldUpCard, type HeldUpRecord } from "../../_live/held-up";
+import { ActivityTagCard, type ActivityTagData } from "../../_live/activity-tag";
 import type { Forecast } from "@/lib/programme/forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -36,6 +37,10 @@ type Activity = {
   programmeQty: { qty: number; unit: string | null } | null;
   forecast: Forecast;
   heldUp?: HeldUpRecord[];
+  holdUps?: { id: string; ref: string | null; what: string; owner: string | null; company: string | null; neededBy: string | null; overdue: boolean; escalated: boolean }[];
+  tag?: ActivityTagData | null;
+  freeTags?: { assetId: string; tag: "red" | "yellow" | "green" }[];
+  canTag?: boolean;
 };
 
 const when = (iso: string) =>
@@ -96,6 +101,38 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
       </header>
 
       {!a.isMilestone && <ForecastCard f={data.forecast} plannedFinish={a.plannedFinish} />}
+      <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
+        <h2 className="text-sm font-semibold text-ink">Hold-ups on this activity</h2>
+        {(data.holdUps ?? []).length === 0 ? (
+          <p className="mt-1 text-sm text-ink-mid">None open. Link a blocker from the Blockers list, or raise one with &quot;I&apos;m blocked&quot;.</p>
+        ) : (
+          <ul className="mt-2 space-y-2">
+            {(data.holdUps ?? []).map((b) => (
+              <li key={b.id} className="rounded-xl border border-paper-line bg-paper p-3 text-sm text-ink">
+                <p className="font-medium">{b.what}</p>
+                <p className="mt-1 text-xs text-ink-mid">
+                  {[
+                    b.ref,
+                    b.owner ? `Owner: ${b.owner}${b.company ? ` · ${b.company}` : ""}` : "No owner yet",
+                    b.neededBy ? `needed by ${b.neededBy}` : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                {(b.overdue || b.escalated) && (
+                  <p className="mt-1 text-xs font-semibold text-red-700">{b.escalated ? "Escalated" : "Past its needed-by date"}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
+        <h2 className="mb-2 text-sm font-semibold text-ink">Red / Yellow / Green tag</h2>
+        <ActivityTagCard org={org} taskId={a.id} tag={data.tag ?? null} freeTags={data.freeTags ?? []} canEdit={!!data.canTag} onChanged={load} />
+      </section>
+
       {(data.heldUp ?? []).length > 0 && (
         <section className="space-y-2">
           <h2 className="text-sm font-semibold text-ink">Held us up</h2>

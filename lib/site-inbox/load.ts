@@ -24,6 +24,8 @@ export type LiveBlocker = {
   overdue: boolean;
   photoUrl: string | null;
   replies: { from: string | null; text: string; at: string }[];
+  /** The programme activity it holds up. */
+  activity?: { id: string; code: string; name: string } | null;
 };
 
 export type Workspace = {
@@ -88,7 +90,7 @@ export async function loadOpenBlockers(admin: Admin, orgId: string, cfg: OrgConf
   const { data, error } = await admin
     .from("blockers")
     .select(
-      "id, ref_code, description, title, affects_room, blocker_type, holds_up, needed_by, current_owner, current_owner_org, owner_email, state, status, source, raised_by, raised_date, since_timestamp, cost_per_day, gate, photo_path, kind",
+      "id, ref_code, description, title, affects_room, blocker_type, holds_up, needed_by, current_owner, current_owner_org, owner_email, state, status, source, raised_by, raised_date, since_timestamp, cost_per_day, gate, photo_path, kind, programme_task_id, programme_tasks(id, code, name)",
     )
     .eq("org_id", orgId)
     .order("raised_date", { ascending: false })
@@ -146,6 +148,7 @@ export async function loadOpenBlockers(admin: Admin, orgId: string, cfg: OrgConf
       overdue: !!neededBy && neededBy < today,
       photoUrl: b.photo_path ? photoUrls.get(b.photo_path) ?? null : null,
       replies: b.ref_code ? replies.get(b.ref_code) ?? [] : [],
+      activity: b.programme_tasks ? { id: b.programme_tasks.id, code: b.programme_tasks.code, name: b.programme_tasks.name } : null,
     };
   });
 }

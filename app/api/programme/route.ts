@@ -89,6 +89,28 @@ export async function GET(request: NextRequest) {
       .limit(200);
     const calHistory = (calRows ?? []).map((r: any) => ({ at: r.created_at, by: r.changed_by_name, summary: r.summary }));
     const oldHistory = Array.isArray((project.programme_settings as any)?.calendarHistory) ? (project.programme_settings as any).calendarHistory : [];
+    // Slice 3: open hold-ups and the Red / Yellow / Green tag per activity.
+    const [blkR, tagR] = await Promise.all([
+      admin
+        .from("blockers")
+        .select("programme_task_id, state, status, kind, needed_by")
+        .eq("org_id", orgId)
+        .not("programme_task_id", "is", null)
+        .limit(5000),
+      admin.from("asset_tags").select("programme_task_id, tag, status").eq("org_id", orgId).not("programme_task_id", "is", null).limit(5000),
+    ]);
+    if (blkR.error) return NextResponse.json({ error: `Couldn't load hold-ups: ${blkR.error.message}` }, { status: 500 });
+    if (tagR.error) return NextResponse.json({ error: `Couldn't load tags: ${tagR.error.message}` }, { status: 500 });
+    const holdUpsOf = new Map<string, { open: number; overdue: number }>();
+    for (const b of (blkR.data ?? []) as any[]) {
+      if (b.kind === "held_up" || b.state === "closed" || b.status === "closed" || b.status === "resolved") continue;
+      const h = holdUpsOf.get(b.programme_task_id) ?? { open: 0, overdue: 0 };
+      h.open++;
+      if (b.needed_by && String(b.needed_by).slice(0, 10) < today) h.overdue++;
+      holdUpsOf.set(b.programme_task_id, h);
+    }
+    const tagOf = new Map<string, { tag: string; status: string }>();
+    for (const g of (tagR.data ?? []) as any[]) tagOf.set(g.programme_task_id, { tag: g.tag, status: g.status });
     const ownerOf = new Map<string, any>();
     for (const o of owners) if (!ownerOf.has(o.task_id)) ownerOf.set(o.task_id, o);
     const noteCount = new Map<string, number>();
@@ -135,6 +157,8 @@ export async function GET(request: NextRequest) {
         entries: entries.get(t.id) ?? 0,
         owner: ownerOf.has(t.id) ? ownerFromRow(ownerOf.get(t.id), companies) : null,
         noteCount: noteCount.get(t.id) ?? 0,
+        holdUps: holdUpsOf.get(t.id) ?? { open: 0, overdue: 0 },
+        tag: tagOf.get(t.id) ?? null,
         plan,
         forecast,
         last: last

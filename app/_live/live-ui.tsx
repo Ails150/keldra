@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { HeldUpCard, HeldUpForm, type HeldUpRecord } from "./held-up";
+import { ActivityPicker, type PickedActivity } from "./activity-picker";
 
 /* Shared live-workspace UI: the forwarding address with a copy button, "Who
    owns this?", the open blocker list, the Unfiled queue and project creation.
@@ -27,6 +28,8 @@ export type LiveBlocker = {
   overdue: boolean;
   photoUrl: string | null;
   replies: { from: string | null; text: string; at: string }[];
+  /** The programme activity it holds up. */
+  activity?: { id: string; code: string; name: string } | null;
 };
 
 export type TimelineItem = {
@@ -367,6 +370,7 @@ export function BlockerList({
             </p>
           )}
           {b.holdsUp && <p className="mt-1 text-xs text-ink-mid">Holds up: {b.holdsUp}</p>}
+          {ws.project && <BlockerActivity org={org} blocker={b} canEdit={ws.role !== "viewer"} onChanged={onChanged} />}
           {b.photoUrl && (
             <a href={b.photoUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-accent-deep underline">
               View photo
@@ -535,5 +539,75 @@ export function Timeline({ ws }: { ws: Workspace }) {
         );
       })}
     </ol>
+  );
+}
+
+/** Which programme activity a blocker holds up, with link / change for editors. */
+function BlockerActivity({
+  org,
+  blocker,
+  canEdit,
+  onChanged,
+}: {
+  org?: string | null;
+  blocker: LiveBlocker;
+  canEdit: boolean;
+  onChanged: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const a = blocker.activity ?? null;
+
+  async function link(next: PickedActivity | null) {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/blockers/activity", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ org: org ?? undefined, blockerId: blocker.id, taskId: next?.id ?? null }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string };
+    setBusy(false);
+    if (!res.ok) return setError(d.error ?? "Couldn't link it.");
+    setEditing(false);
+    onChanged();
+  }
+
+  if (editing) {
+    return (
+      <div className="mt-2 space-y-2 rounded-xl border border-paper-line bg-paper p-3">
+        <ActivityPicker org={org} value={null} onChange={(t) => t && link(t)} label="Which activity does it hold up?" />
+        <div className="flex gap-3 text-xs">
+          {a && (
+            <button type="button" disabled={busy} onClick={() => link(null)} className="font-semibold text-ink-mid hover:text-red-600">
+              Not on the programme
+            </button>
+          )}
+          <button type="button" onClick={() => setEditing(false)} className="font-semibold text-accent-deep">
+            Cancel
+          </button>
+        </div>
+        {busy && <p className="text-xs text-ink-mid">Saving…</p>}
+        {error && <p className="text-xs text-red-600">{error}</p>}
+      </div>
+    );
+  }
+  return (
+    <p className="mt-1 text-xs text-ink">
+      {a ? (
+        <>
+          Holds up activity <span className="font-semibold">{a.code}</span> · {a.name}
+        </>
+      ) : (
+        <span className="text-ink-mid">Not linked to an activity</span>
+      )}
+      {canEdit && (
+        <button type="button" onClick={() => setEditing(true)} className="ml-2 font-semibold text-accent-deep">
+          {a ? "Change" : "Link to activity"}
+        </button>
+      )}
+    </p>
   );
 }
