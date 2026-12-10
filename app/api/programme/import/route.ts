@@ -121,7 +121,10 @@ export async function POST(request: NextRequest) {
 
   // Remember how the sub was found (and the Excel columns) for the next import.
   const rule = body?.subRule;
-  const settings = { ...(project.programme_settings ?? {}) } as Record<string, unknown>;
+  // Re-read the settings just before writing, so a site calendar changed while
+  // the import ran isn't lost.
+  const { data: fresh } = await admin.from("projects").select("programme_settings").eq("id", project.id).maybeSingle();
+  const settings = { ...((fresh?.programme_settings as Record<string, unknown> | null) ?? project.programme_settings ?? {}) } as Record<string, unknown>;
   if (rule && typeof rule === "object" && typeof rule.kind === "string") settings.subRule = rule;
   if (p.source === "excel" && body?.excelMapping && typeof body.excelMapping === "object") settings.excelMapping = body.excelMapping;
   settings.lastSource = p.source;

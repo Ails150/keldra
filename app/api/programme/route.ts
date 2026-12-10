@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
-import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, currentPlan, fetchAll, forecastFor, ownerFromRow, workspaceProject } from "@/lib/programme/server";
+import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, currentPlan, fetchAll, forecastFor, ownerFromRow, projectNonWorking, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -77,6 +77,7 @@ export async function GET(request: NextRequest) {
     const planOf = new Map<string, any>();
     for (const p of plans) if (!planOf.has(p.task_id)) planOf.set(p.task_id, p);
     const today = base.today;
+    const off = projectNonWorking(project.programme_settings, today);
     const ownerOf = new Map<string, any>();
     for (const o of owners) if (!ownerOf.has(o.task_id)) ownerOf.set(o.task_id, o);
     const noteCount = new Map<string, number>();
@@ -99,7 +100,7 @@ export async function GET(request: NextRequest) {
       const last = latest.get(t.id);
       const sub = t.sub_company ?? null;
       const plan = currentPlan(t, planOf.get(t.id) ?? null);
-      const forecast = forecastFor(t, plan, rowsOf.get(t.id) ?? [], today);
+      const forecast = forecastFor(t, plan, rowsOf.get(t.id) ?? [], today, off);
       return {
         id: t.id,
         code: t.code,

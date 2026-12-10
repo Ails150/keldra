@@ -4,7 +4,8 @@
 // the quantity done that day, the men on it and the hours each.
 //   rate            = total quantity done ÷ total man-hours        (per man-hour)
 //   daily output    = rate × usual crew × usual hours               (crew/hours = average of the last 5 entries)
-//   forecast finish = next working day + remaining ÷ daily output   (working days, Mon–Fri)
+//   forecast finish = next working day + remaining ÷ daily output   (working days: Mon–Fri, minus the
+//                     project's public holidays and site shutdowns)
 //   ahead / behind  = working days between forecast and planned finish,
 //                     and quantity done against what a straight line from
 //                     planned start to planned finish says should be done by today
@@ -34,6 +35,8 @@ export type ForecastInput = {
   startPct?: number | null;
   entries: ForecastEntry[];
   today: string;
+  /** Public holidays and site shutdown days to skip (see holidays.ts). */
+  nonWorking?: Set<string>;
 };
 
 export type Forecast = {
@@ -66,36 +69,44 @@ function d(iso: string): Date {
 function iso(x: Date): string {
   return x.toISOString().slice(0, 10);
 }
-function isWorkday(x: Date): boolean {
+/** Monday to Friday, and not a public holiday or site shutdown day. */
+function isWorkday(x: Date, off?: Set<string>): boolean {
   const w = x.getUTCDay();
-  return w !== 0 && w !== 6;
+  return w !== 0 && w !== 6 && !(off && off.has(iso(x)));
 }
 /** Working days from `from` to `to`, both included. 0 if `to` is before `from`. */
-export function workingDaysInclusive(from: string, to: string): number {
+export function workingDaysInclusive(from: string, to: string, off?: Set<string>): number {
   if (to < from) return 0;
   let n = 0;
-  for (const x = d(from); iso(x) <= to; x.setUTCDate(x.getUTCDate() + 1)) if (isWorkday(x)) n++;
+  for (const x = d(from); iso(x) <= to; x.setUTCDate(x.getUTCDate() + 1)) if (isWorkday(x, off)) n++;
   return n;
 }
 /** The date `n` working days after `from` (n ≥ 1 moves at least one working day). */
-export function addWorkingDays(from: string, n: number): string {
+export function addWorkingDays(from: string, n: number, off?: Set<string>): string {
   const x = d(from);
   let left = Math.max(0, Math.ceil(n));
-  while (left > 0) {
+  let guard = 0;
+  while (left > 0 && guard++ < 20000) {
     x.setUTCDate(x.getUTCDate() + 1);
-    if (isWorkday(x)) left--;
+    if (isWorkday(x, off)) left--;
   }
   return iso(x);
 }
-/** Signed working-day gap: positive when `a` is before `b`. */
-function workingGap(a: string, b: string): number {
+/** Signed working-day gap between two finish dates: positive when `a` is before `b`. */
+function workingGap(a: string, b: string, off?: Set<string>): number {
   if (a === b) return 0;
-  return a < b ? workingDaysInclusive(a, b) - 1 : -(workingDaysInclusive(b, a) - 1);
+  return a < b ? workingDaysInclusive(addDay(a), b, off) : -workingDaysInclusive(addDay(b), a, off);
+}
+function addDay(s: string): string {
+  const x = d(s);
+  x.setUTCDate(x.getUTCDate() + 1);
+  return iso(x);
 }
 const round1 = (n: number) => Math.round(n * 10) / 10;
 
 export function forecastActivity(input: ForecastInput): Forecast {
   const qtyMode = !!(input.plannedQty && input.plannedQty > 0);
+  const off = input.nonWorking;
   const entries = [...input.entries]
     .filter((e) => (qtyMode ? e.qty !== null : e.pct !== null))
     .sort((a, b) => a.date.localeCompare(b.date) || a.at.localeCompare(b.at));
@@ -140,8 +151,8 @@ export function forecastActivity(input: ForecastInput): Forecast {
 
   // Where the work should be by today on a straight line from planned start to finish.
   if (input.plannedStart && input.plannedFinish) {
-    const total = workingDaysInclusive(input.plannedStart, input.plannedFinish);
-    const elapsed = workingDaysInclusive(input.plannedStart, input.today);
+    const total = workingDaysInclusive(input.plannedStart, input.plannedFinish, off);
+    const elapsed = workingDaysInclusive(input.plannedStart, input.today, off);
     if (total > 0) {
       const expected = planned * Math.min(1, elapsed / total);
       base.qtyAhead = round1(doneSoFar - expected);
@@ -154,7 +165,7 @@ export function forecastActivity(input: ForecastInput): Forecast {
       ...base,
       status: "complete",
       forecastFinish: finished,
-      daysAhead: finished && input.plannedFinish ? workingGap(finished, input.plannedFinish) : null,
+      daysAhead: finished && input.plannedFinish ? workingGap(finished, input.plannedFinish, off) : null,
       note: "Complete.",
     };
   }
@@ -165,12 +176,12 @@ export function forecastActivity(input: ForecastInput): Forecast {
 
   const dailyOutput = rate * crew * hoursEach;
   const daysNeeded = Math.ceil(remaining / dailyOutput);
-  const forecastFinish = addWorkingDays(input.today, daysNeeded);
+  const forecastFinish = addWorkingDays(input.today, daysNeeded, off);
   const out: Forecast = { ...base, forecastFinish };
   if (input.plannedFinish) {
-    out.daysAhead = workingGap(forecastFinish, input.plannedFinish);
+    out.daysAhead = workingGap(forecastFinish, input.plannedFinish, off);
     // Working days left to the planned finish, starting tomorrow.
-    const daysLeft = workingDaysInclusive(addWorkingDays(input.today, 1), input.plannedFinish);
+    const daysLeft = workingDaysInclusive(addDay(input.today), input.plannedFinish, off);
     if (daysLeft <= 0) {
       out.status = "finish-passed";
       out.note = "The planned finish has passed: no crew size can hit it now.";

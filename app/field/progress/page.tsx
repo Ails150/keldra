@@ -115,6 +115,9 @@ function Progress({ org }: { org: string | null }) {
               Set owners in bulk →
             </Link>
           )}
+          <Link href={`/field/calendar${q}`} className="block text-sm font-medium text-accent">
+            Site calendar: holidays and shutdowns →
+          </Link>
           <input
             className="w-full min-h-[44px] rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink outline-none focus:border-accent"
             placeholder="Find any task by ID or name"

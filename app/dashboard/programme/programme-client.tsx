@@ -19,6 +19,7 @@ import type { ParsedProgramme, SubRule } from "@/lib/programme/types";
 import { useProgramme, type ProgrammeData } from "../../_live/programme-data";
 import { NO_COMPANY, companyCounts, companyOf, matchesCompany } from "../../_live/programme-groups";
 import { BulkOwners } from "../../_live/bulk-owners";
+import { SiteCalendar } from "../../_live/site-calendar";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -80,6 +81,15 @@ export default function ProgrammeClient({ org }: { org: string | null }) {
           </p>
           {data.canImport && <Importer org={org} data={data} onDone={reload} />}
           <Loaded data={data} org={org} reload={reload} />
+          {data.project && (
+            <section className={`mt-6 ${card}`}>
+              <h2 className="text-sm font-semibold text-ink">Site calendar</h2>
+              <p className="mt-1 mb-3 text-xs text-ink-mid">
+                Forecasts, working days left and men needed skip weekends, the public holidays picked here and any site shutdowns.
+              </p>
+              <SiteCalendar settings={data.settings as Record<string, any>} org={org} today={data.today} canEdit={!!data.canSetOwner} onSaved={reload} />
+            </section>
+          )}
         </>
       )}
     </main>

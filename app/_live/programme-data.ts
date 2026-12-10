@@ -58,7 +58,7 @@ export type ProgrammeData = {
   canEnter: boolean;
   canSetOwner?: boolean;
   project: { id: string; name: string } | null;
-  settings: { subRule?: SubRule; excelMapping?: ExcelMapping };
+  settings: { subRule?: SubRule; excelMapping?: ExcelMapping; calendar?: unknown; calendarHistory?: unknown[] };
   imports: any[];
   linkCount?: number;
   tasks: ProgrammeTask[];

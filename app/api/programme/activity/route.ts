@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
-import { CAN_ENTER, CAN_SET_OWNER, currentPlan, forecastFor, ownerFromRow, workspaceProject } from "@/lib/programme/server";
+import { CAN_ENTER, CAN_SET_OWNER, currentPlan, forecastFor, ownerFromRow, projectNonWorking, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -62,7 +62,7 @@ export async function GET(request: NextRequest) {
   const today = todayLondon();
   const planRows = (plans.data ?? []) as any[];
   const plan = currentPlan(t, planRows[0] ?? null);
-  const forecast = forecastFor(t, plan, (progress.data ?? []) as any[], today);
+  const forecast = forecastFor(t, plan, (progress.data ?? []) as any[], today, projectNonWorking(project.programme_settings, today));
   if (owners.error) return NextResponse.json({ error: `Couldn't load the owner: ${owners.error.message}` }, { status: 500 });
   if (notes.error) return NextResponse.json({ error: `Couldn't load the notes: ${notes.error.message}` }, { status: 500 });
 

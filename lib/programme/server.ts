@@ -2,6 +2,7 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Forecast, ForecastEntry } from "./forecast";
 import { forecastActivity } from "./forecast";
+import { calendarFromSettings, nonWorkingDays } from "./holidays";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -111,7 +112,19 @@ export function entryFromRow(p: any): ForecastEntry {
   };
 }
 
-export function forecastFor(task: any, plan: ActivityPlan | null, progressRows: any[], today: string): Forecast {
+/** Public holidays + shutdown days for the project's site calendar, from last year to 4 years ahead. */
+export function projectNonWorking(settings: Record<string, unknown> | null | undefined, today: string): Set<string> {
+  const y = Number(today.slice(0, 4));
+  return nonWorkingDays(calendarFromSettings(settings), y - 1, y + 4);
+}
+
+export function forecastFor(
+  task: any,
+  plan: ActivityPlan | null,
+  progressRows: any[],
+  today: string,
+  nonWorking?: Set<string>,
+): Forecast {
   return forecastActivity({
     plannedQty: plan?.qty ?? null,
     unit: plan?.unit ?? null,
@@ -121,5 +134,6 @@ export function forecastFor(task: any, plan: ActivityPlan | null, progressRows: 
     startPct: task.programme_pct === null || task.programme_pct === undefined ? null : Number(task.programme_pct),
     entries: progressRows.map(entryFromRow),
     today,
+    nonWorking,
   });
 }
