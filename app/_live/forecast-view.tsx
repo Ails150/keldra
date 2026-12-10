@@ -70,7 +70,7 @@ export function ForecastCard({ f, plannedFinish }: { f: Forecast; plannedFinish:
         ))}
       </dl>
       <p className="mt-3 text-[11px] text-ink-mid">
-        Working days are Monday to Friday. The rate uses every entry; the usual crew is the average of the last 5.
+        Working days are Monday to Friday, less the site's public holidays and shutdowns (Site calendar). The rate uses every entry; the usual crew is the average of the last 5.
         {f.mode === "pct" ? " This activity has no planned quantity, so % complete is used." : ""}
       </p>
     </section>
