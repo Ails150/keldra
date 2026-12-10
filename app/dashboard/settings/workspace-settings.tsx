@@ -112,10 +112,10 @@ export default function WorkspaceSettings() {
         />
         <Switch
           label="Email each chase and escalation"
-          hint="Emails the person at each step, from the hold-up's own address. Needs chasing switched on."
+          hint={`Locked. Only Keldra can switch this on. ${v.holdupChaseEmails ? "On: each step is emailed" : "Off: steps are recorded, nothing is emailed"}${v.holdupChaseEmails && !v.holdupChase ? ", once chasing is on" : ""}.`}
           on={v.holdupChaseEmails}
-          busy={busy || !v.holdupChase}
-          onChange={(on) => save({ holdupChaseEmails: on })}
+          busy={true}
+          onChange={() => {}}
         />
       </div>
 

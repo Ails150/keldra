@@ -111,6 +111,34 @@ export default function OrgConfigEditor() {
     setOrgs((cur) => cur.map((o) => (o.id === selected ? { ...o, config } : o)));
   }
 
+  const chase = ((orgs.find((o) => o.id === selected)?.config ?? {}) as { holdup_chase?: { enabled?: boolean; emails?: boolean; emails_history?: { on: boolean; by: string; at: string }[] } }).holdup_chase ?? {};
+  const lastChange = chase.emails_history?.[chase.emails_history.length - 1] ?? null;
+  const [chaseBusy, setChaseBusy] = useState(false);
+  const [chaseMsg, setChaseMsg] = useState<string | null>(null);
+  async function setChaseEmails(on: boolean) {
+    if (!selected || chaseBusy) return;
+    setChaseBusy(true);
+    setChaseMsg(null);
+    const res = await fetch("/api/admin/holdup-chase-emails", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ orgId: selected, on }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string; by?: string; at?: string };
+    setChaseBusy(false);
+    if (!res.ok) return setChaseMsg(d.error ?? "Couldn't save.");
+    setChaseMsg(on ? "Chase emails switched on." : "Chase emails switched off.");
+    setOrgs((cur) =>
+      cur.map((o) => {
+        if (o.id !== selected) return o;
+        const c = (o.config ?? {}) as Record<string, unknown>;
+        const hc = (c.holdup_chase ?? {}) as Record<string, unknown>;
+        const hist = Array.isArray(hc.emails_history) ? hc.emails_history : [];
+        return { ...o, config: { ...c, holdup_chase: { ...hc, emails: on, emails_history: [...hist, { on, by: d.by, at: d.at }] } } as typeof o.config };
+      }),
+    );
+  }
+
   const input =
     "w-full rounded-lg border border-border-soft bg-paper-card px-3 py-2 text-sm text-ink outline-none focus:border-accent";
 
@@ -229,6 +257,35 @@ export default function OrgConfigEditor() {
             {status && <span className="text-sm text-emerald-600">{status}</span>}
             {error && <span className="text-sm text-red-600">{error}</span>}
           </div>
+
+          <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
+            <p className="text-sm font-semibold text-ink">Email each chase and escalation</p>
+            <p className="mt-0.5 text-xs text-ink-mid">
+              Superadmin only; the workspace&apos;s org admins see it locked. Saved on its own, not by &quot;Save configuration&quot;.
+              Chasing itself is {chase.enabled ? "on" : "off"} in this workspace (its org admin&apos;s switch).
+            </p>
+            <div className="mt-3 flex items-center gap-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={!!chase.emails}
+                disabled={chaseBusy || !selected}
+                onClick={() => setChaseEmails(!chase.emails)}
+                className={`relative h-7 w-12 shrink-0 rounded-full transition-colors disabled:opacity-50 ${chase.emails ? "bg-green-600" : "bg-paper-line"}`}
+              >
+                <span className={`absolute top-0.5 h-6 w-6 rounded-full bg-paper shadow transition-all ${chase.emails ? "left-[22px]" : "left-0.5"}`} />
+                <span className="sr-only">{chase.emails ? "On" : "Off"}</span>
+              </button>
+              <span className="text-sm text-ink">{chase.emails ? "On" : "Off"}</span>
+              {lastChange && (
+                <span className="text-xs text-ink-mid">
+                  Last changed by {lastChange.by},{" "}
+                  {new Date(lastChange.at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" })}
+                </span>
+              )}
+            </div>
+            {chaseMsg && <p className="mt-2 text-xs text-ink-mid">{chaseMsg}</p>}
+          </section>
         </div>
       )}
     </main>

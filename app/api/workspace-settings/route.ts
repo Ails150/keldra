@@ -57,8 +57,11 @@ export async function PUT(request: NextRequest) {
   if (body.ownerEmails !== undefined && typeof body.ownerEmails !== "boolean") {
     return NextResponse.json({ error: "Invalid owner-email switch." }, { status: 400 });
   }
-  for (const k of ["holdupChase", "holdupChaseEmails"] as const) {
-    if (body[k] !== undefined && typeof body[k] !== "boolean") return NextResponse.json({ error: "Invalid chase switch." }, { status: 400 });
+  if (body.holdupChaseEmails !== undefined) {
+    return NextResponse.json({ error: "Chase emails are locked. Only Keldra can switch them on." }, { status: 403 });
+  }
+  if (body.holdupChase !== undefined && typeof body.holdupChase !== "boolean") {
+    return NextResponse.json({ error: "Invalid chase switch." }, { status: 400 });
   }
   if (body.dailySummary !== undefined && typeof body.dailySummary !== "boolean") {
     return NextResponse.json({ error: "Invalid summary switch." }, { status: 400 });
@@ -72,12 +75,11 @@ export async function PUT(request: NextRequest) {
       next.daily_summary = { ...SETUP_DEFAULTS.daily_summary, ...(c.daily_summary ?? {}), enabled: body.dailySummary };
     }
     if (senders) next.site_inbox = { ...(c.site_inbox ?? {}), allowed_senders: senders };
-    // Chasing and escalating overdue hold-ups (slice 3). Emails need chasing on.
-    if (typeof body.holdupChase === "boolean" || typeof body.holdupChaseEmails === "boolean") {
+    // Chasing and escalating overdue hold-ups (slice 3). The org admin switches
+    // chasing on or off; the emails flag is never touched here (superadmin only).
+    if (typeof body.holdupChase === "boolean") {
       const cur = ((c as any).holdup_chase ?? {}) as Record<string, unknown>;
-      const enabled = typeof body.holdupChase === "boolean" ? body.holdupChase : cur.enabled === true;
-      const emails = enabled && (typeof body.holdupChaseEmails === "boolean" ? body.holdupChaseEmails : cur.emails === true);
-      (next as any).holdup_chase = { ...cur, enabled, emails };
+      (next as any).holdup_chase = { ...cur, enabled: body.holdupChase };
     }
     return next;
   });
