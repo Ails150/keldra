@@ -22,15 +22,16 @@ type Admin = ReturnType<typeof createAdminClient>;
 type Legacy = { name: string; addedBy: string | null; addedAt: string | null };
 
 async function loadSources(admin: Admin, orgId: string) {
-  const [table, corrections, cfg, roster, owners, held] = await Promise.all([
+  const [table, corrections, reversals, cfg, roster, owners, held] = await Promise.all([
     admin.from("workspace_companies").select("name, source, added_by_name, created_at").eq("org_id", orgId).order("created_at").limit(5000),
-    admin.from("workspace_company_corrections").select("from_name, to_name, reason, corrected_by_name, created_at").eq("org_id", orgId).order("created_at").limit(5000),
+    admin.from("workspace_company_corrections").select("id, from_name, to_name, reason, corrected_by_name, created_at").eq("org_id", orgId).order("created_at").limit(5000),
+    admin.from("workspace_company_correction_reversals").select("correction_id, reason, reversed_by_name, created_at").eq("org_id", orgId).limit(5000),
     admin.from("org_config").select("config").eq("org_id", orgId).maybeSingle(),
     admin.from("roster").select("company").eq("org_id", orgId).not("company", "is", null).limit(2000),
     admin.from("programme_task_owners").select("company").eq("org_id", orgId).limit(5000),
     admin.from("held_up_records").select("owner_company").eq("org_id", orgId).limit(5000),
   ]);
-  for (const r of [table, corrections, cfg, roster, owners, held]) {
+  for (const r of [table, corrections, reversals, cfg, roster, owners, held]) {
     if (r.error) throw new Error(`Couldn't load the company list: ${r.error.message}`);
   }
   const legacyRaw = (cfg.data?.config as any)?.companies;
@@ -38,14 +39,20 @@ async function loadSources(admin: Admin, orgId: string) {
     .map((c: any) => ({ name: String(c?.name ?? "").trim(), addedBy: c?.addedBy ?? null, addedAt: c?.addedAt ?? null }))
     .filter((c: Legacy) => companyKey(c.name));
   const tableRows = (table.data ?? []) as any[];
-  const corr: CompanyCorrection[] = ((corrections.data ?? []) as any[]).map((c) => ({ fromName: c.from_name, toName: c.to_name, at: c.created_at }));
+  const reversalOf = new Map(((reversals.data ?? []) as any[]).map((r) => [r.correction_id, r]));
+  const corr: CompanyCorrection[] = ((corrections.data ?? []) as any[]).map((c) => ({
+    fromName: c.from_name,
+    toName: c.to_name,
+    at: c.created_at,
+    reversed: reversalOf.has(c.id),
+  }));
   const used = [
     ...((roster.data ?? []) as any[]).map((r) => r.company),
     ...((owners.data ?? []) as any[]).map((r) => r.company),
     ...((held.data ?? []) as any[]).map((r) => r.owner_company),
   ].filter((n) => typeof n === "string" && companyKey(n));
   const resolver = companyResolver(corr, tableRows.map((r) => r.name));
-  return { tableRows, corrections: (corrections.data ?? []) as any[], legacy, used, resolver };
+  return { tableRows, corrections: (corrections.data ?? []) as any[], reversalOf, legacy, used, resolver };
 }
 
 /** For totals and owner views: which company a saved name belongs to now. */
@@ -55,7 +62,15 @@ export async function loadCompanyResolver(admin: Admin, orgId: string): Promise<
 
 export type CompanyListing = {
   companies: string[];
-  corrections: { from: string; to: string; reason: string | null; by: string; at: string }[];
+  corrections: {
+    id: string;
+    from: string;
+    to: string;
+    reason: string | null;
+    by: string;
+    at: string;
+    reversal: { reason: string; by: string; at: string } | null;
+  }[];
 };
 
 /** The names to pick from: one per company after corrections, in the list's spelling. */
@@ -69,7 +84,18 @@ export async function listCompanies(admin: Admin, orgId: string): Promise<Compan
   return {
     companies: [...out.values()].sort((a, b) => a.localeCompare(b)),
     corrections: src.corrections
-      .map((c) => ({ from: c.from_name, to: c.to_name, reason: c.reason ?? null, by: c.corrected_by_name, at: c.created_at }))
+      .map((c) => {
+        const r = src.reversalOf.get(c.id);
+        return {
+          id: c.id,
+          from: c.from_name,
+          to: c.to_name,
+          reason: c.reason ?? null,
+          by: c.corrected_by_name,
+          at: c.created_at,
+          reversal: r ? { reason: r.reason, by: r.reversed_by_name, at: r.created_at } : null,
+        };
+      })
       .reverse(),
   };
 }
@@ -146,4 +172,23 @@ export async function correctCompany(
   });
   if (error) return { ok: false, error: error.message || "Couldn't save the correction." };
   return { ok: true, from, to: toName };
+}
+
+/** Reverse a correction made by mistake: an append-only row with a required reason. */
+export async function reverseCorrection(
+  admin: Admin,
+  orgId: string,
+  opts: { correctionId: string; reason: string; actor: string; actorUserId: string | null },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const reason = opts.reason.trim().slice(0, 300);
+  if (reason.length < 3) return { ok: false, error: "Give a reason for reversing it." };
+  const { error } = await admin.rpc("reverse_company_correction", {
+    p_org: orgId,
+    p_correction: opts.correctionId,
+    p_reason: reason,
+    p_user: opts.actorUserId,
+    p_user_name: opts.actor,
+  });
+  if (error) return { ok: false, error: error.message || "Couldn't reverse the correction." };
+  return { ok: true };
 }

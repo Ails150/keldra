@@ -11,7 +11,11 @@ export async function GET(request: NextRequest) {
   if ("error" in ws) return NextResponse.json({ error: ws.error }, { status: ws.status });
   try {
     const listing = await listCompanies(createAdminClient(), ws.orgId);
-    return NextResponse.json({ ...listing, canCorrect: CAN_SET_OWNER.has(ws.actor.role) });
+    return NextResponse.json({
+      ...listing,
+      canCorrect: CAN_SET_OWNER.has(ws.actor.role),
+      canReverse: ws.actor.role === "org_admin" || ws.actor.role === "superadmin",
+    });
   } catch (e) {
     return NextResponse.json({ error: (e as Error).message }, { status: 500 });
   }

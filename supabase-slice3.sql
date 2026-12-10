@@ -126,6 +126,7 @@ begin
     select c.to_key into v_next
       from public.workspace_company_corrections c
      where c.org_id = p_org and c.from_key = v_key
+       and not exists (select 1 from public.workspace_company_correction_reversals r where r.correction_id = c.id)
      order by c.created_at desc limit 1;
     exit when not found;
     if v_next = v_from then raise exception 'That correction would loop back to "%"', btrim(p_from); end if;
@@ -136,13 +137,108 @@ begin
   insert into public.workspace_company_corrections (org_id, from_name, to_name, reason, corrected_by_user, corrected_by_name)
   values (p_org, btrim(p_from), btrim(p_to), nullif(btrim(coalesce(p_reason, '')), ''), p_user, p_user_name)
   returning id into v_id;
+  -- Both names stay on the protected list (the old one may be used again if the correction is reversed).
   insert into public.workspace_companies (org_id, name, source, added_by_user, added_by_name)
-  values (p_org, btrim(p_to), 'correction', p_user, p_user_name)
+  values (p_org, btrim(p_to), 'correction', p_user, p_user_name), (p_org, btrim(p_from), 'correction', p_user, p_user_name)
   on conflict (org_id, name_key) do nothing;
   return v_id;
 end $$;
 revoke all on function public.record_company_correction(uuid, text, text, text, uuid, text) from public, anon, authenticated;
 grant execute on function public.record_company_correction(uuid, text, text, text, uuid, text) to service_role;
+
+-- Section 3: reversing a correction made by mistake. An append-only row with
+-- who, when and a required reason. From then on the correction no longer
+-- counts (if the same old name had an earlier correction, that one counts
+-- again). The correction and its reversal both stay in the history. A
+-- correction can be reversed once; to change it again, make a new correction.
+-- Admins only (checked in the app).
+
+create table if not exists public.workspace_company_correction_reversals (
+  id                uuid primary key default gen_random_uuid(),
+  org_id            uuid not null references public.organisations(id) on delete cascade,
+  correction_id     uuid not null references public.workspace_company_corrections(id),
+  reason            text not null check (length(btrim(reason)) between 3 and 300),
+  reversed_by_user  uuid references auth.users(id),
+  reversed_by_name  text not null,
+  created_at        timestamptz not null default now()
+);
+create unique index if not exists workspace_company_correction_reversals_once
+  on public.workspace_company_correction_reversals(correction_id);
+
+create or replace function public.workspace_company_correction_reversals_guard()
+returns trigger language plpgsql as $$
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'workspace_company_correction_reversals is append-only';
+  end if;
+  if tg_op = 'DELETE' and current_user in ('authenticated', 'anon', 'service_role') then
+    raise exception 'workspace_company_correction_reversals is append-only — reversals cannot be deleted';
+  end if;
+  return case when tg_op = 'DELETE' then old else new end;
+end $$;
+drop trigger if exists workspace_company_correction_reversals_guard_trg on public.workspace_company_correction_reversals;
+create trigger workspace_company_correction_reversals_guard_trg
+  before update or delete on public.workspace_company_correction_reversals
+  for each row execute function public.workspace_company_correction_reversals_guard();
+
+revoke all on public.workspace_company_correction_reversals from anon, authenticated;
+grant select on public.workspace_company_correction_reversals to authenticated;
+grant all on public.workspace_company_correction_reversals to service_role;
+alter table public.workspace_company_correction_reversals enable row level security;
+drop policy if exists workspace_company_correction_reversals_select on public.workspace_company_correction_reversals;
+create policy workspace_company_correction_reversals_select on public.workspace_company_correction_reversals for select to authenticated
+  using (public.is_superadmin() or org_id = public.auth_org_id());
+
+-- Reverse a correction: one at a time per workspace; refused if already
+-- reversed, or if reversing it would leave the remaining corrections in a loop.
+create or replace function public.reverse_company_correction(
+  p_org uuid, p_correction uuid, p_reason text, p_user uuid, p_user_name text
+) returns uuid language plpgsql security definer set search_path = public as $$
+declare
+  v_id    uuid;
+  v_start text;
+  v_key   text;
+  v_next  text;
+  i       int;
+begin
+  if length(btrim(coalesce(p_reason, ''))) < 3 then raise exception 'Give a reason for reversing it'; end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_org::text, 3));
+  if not exists (select 1 from public.workspace_company_corrections where id = p_correction and org_id = p_org) then
+    raise exception 'Correction not found in this workspace';
+  end if;
+  if exists (select 1 from public.workspace_company_correction_reversals where correction_id = p_correction) then
+    raise exception 'That correction has already been reversed';
+  end if;
+  insert into public.workspace_company_correction_reversals (org_id, correction_id, reason, reversed_by_user, reversed_by_name)
+  values (p_org, p_correction, btrim(p_reason), p_user, p_user_name)
+  returning id into v_id;
+  -- With this one reversed, an earlier correction may count again: make sure no loop results.
+  for v_start in
+    select distinct c.from_key from public.workspace_company_corrections c
+     where c.org_id = p_org
+       and not exists (select 1 from public.workspace_company_correction_reversals r where r.correction_id = c.id)
+  loop
+    v_key := v_start;
+    i := 0;
+    loop
+      select c.to_key into v_next
+        from public.workspace_company_corrections c
+       where c.org_id = p_org and c.from_key = v_key
+         and not exists (select 1 from public.workspace_company_correction_reversals r where r.correction_id = c.id)
+       order by c.created_at desc limit 1;
+      exit when not found;
+      if v_next = v_start then
+        raise exception 'Reversing this would make two names point at each other. Make a new correction instead';
+      end if;
+      v_key := v_next;
+      i := i + 1;
+      exit when i > 100;
+    end loop;
+  end loop;
+  return v_id;
+end $$;
+revoke all on function public.reverse_company_correction(uuid, uuid, text, uuid, text) from public, anon, authenticated;
+grant execute on function public.reverse_company_correction(uuid, uuid, text, uuid, text) to service_role;
 
 -- Copy companies already added through the app (none on 10 Dec).
 insert into public.workspace_companies (org_id, name, source, added_by_name, created_at)
@@ -157,7 +253,8 @@ notify pgrst, 'reload schema';
 
 -- Check row. Expect: companies_table 1, companies_guard 1, key_function 1, unique_key 1,
 --   key_test true, corrections_table 1, corrections_guard 1, correction_function 1,
---   copied_rows 0, correction_rows 0, ardmac_rows 0
+--   reversals_table 1, reversals_guard 1, reversal_function 1,
+--   copied_rows 0, correction_rows 0, reversal_rows 0, ardmac_rows 0
 select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_companies') as companies_table,
   (select count(*) from pg_trigger where tgname = 'workspace_companies_guard_trg' and tgenabled = 'O') as companies_guard,
@@ -169,7 +266,11 @@ select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_company_corrections') as corrections_table,
   (select count(*) from pg_trigger where tgname = 'workspace_company_corrections_guard_trg' and tgenabled = 'O') as corrections_guard,
   (select count(*) from pg_proc where proname = 'record_company_correction') as correction_function,
+  (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_company_correction_reversals') as reversals_table,
+  (select count(*) from pg_trigger where tgname = 'workspace_company_correction_reversals_guard_trg' and tgenabled = 'O') as reversals_guard,
+  (select count(*) from pg_proc where proname = 'reverse_company_correction') as reversal_function,
   (select count(*) from public.workspace_companies where source = 'copied') as copied_rows,
   (select count(*) from public.workspace_company_corrections) as correction_rows,
+  (select count(*) from public.workspace_company_correction_reversals) as reversal_rows,
   (select count(*) from public.workspace_companies w join public.organisations o on o.id = w.org_id
      where o.name ilike '%ardmac%') as ardmac_rows;

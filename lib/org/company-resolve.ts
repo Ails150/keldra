@@ -3,11 +3,12 @@ import { companyKey } from "./company-key";
 // Which company a name belongs to, after corrections. Pure: no database.
 //
 // A correction links an old name to a new one. The latest correction for an
-// old name is the one that counts; corrections chain (A → B, then B → C means
+// old name that hasn't been reversed is the one that counts; corrections chain (A → B, then B → C means
 // A, B and C are one company, shown as C). The list's own spelling wins for
 // the company a name ends up at.
 
-export type CompanyCorrection = { fromName: string; toName: string; at: string };
+/** `reversed`: a correction made by mistake and reversed; it no longer counts. */
+export type CompanyCorrection = { fromName: string; toName: string; at: string; reversed?: boolean };
 
 export type CompanyResolver = {
   /** The key of the company this name belongs to after corrections. */
@@ -22,7 +23,7 @@ const tidy = (n: string) => n.trim().replace(/\s+/g, " ");
 
 export function companyResolver(corrections: CompanyCorrection[], listSpellings: string[] = []): CompanyResolver {
   const latest = new Map<string, { toKey: string; toName: string }>();
-  for (const c of [...corrections].sort((a, b) => a.at.localeCompare(b.at))) {
+  for (const c of [...corrections].filter((x) => !x.reversed).sort((a, b) => a.at.localeCompare(b.at))) {
     const from = companyKey(c.fromName);
     const to = companyKey(c.toName);
     if (from && to && from !== to) latest.set(from, { toKey: to, toName: tidy(c.toName) });
