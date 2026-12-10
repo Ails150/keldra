@@ -1,3 +1,4 @@
+import { listHeldUp } from "@/lib/blockers/held-up";
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
@@ -84,12 +85,15 @@ export async function GET(request: NextRequest) {
   }
 
   const history = (owners.data ?? []).map(ownerFromRow);
+  // "Held us up" records on this activity (read-only, newest day first).
+  const heldUp = (await listHeldUp(admin, orgId)).filter((r) => r.task?.id === t.id);
   return NextResponse.json({
     today,
     plan,
     planHistory: planRows.map((r) => ({ qty: Number(r.planned_qty), unit: r.unit, setBy: r.set_by_name, at: r.created_at })),
     programmeQty: t.quantity === null ? null : { qty: Number(t.quantity), unit: t.unit ?? null },
     forecast,
+    heldUp,
     canSetOwner: CAN_SET_OWNER.has(actor.role),
     canEnter: CAN_ENTER.has(actor.role),
     activity: {

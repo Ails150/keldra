@@ -1,5 +1,7 @@
 "use client";
 
+import { HeldUpSummary } from "../../_live/held-up";
+
 import Link from "next/link";
 import { BlockerList, CopyAddress, CreateProject, Timeline, UnfiledQueue, useWorkspace } from "../../_live/live-ui";
 
@@ -46,6 +48,10 @@ export default function SiteInboxClient({ org }: { org: string | null }) {
             </h2>
             <div className="mt-3">
               <BlockerList org={org} ws={ws} onChanged={reload} />
+              <section className="mt-6 space-y-2">
+                <h2 className="text-sm font-semibold text-ink">Held us up: time and man hours held up by company</h2>
+                <HeldUpSummary org={org} canAct={ws.role !== "viewer"} />
+              </section>
             </div>
           </section>
 

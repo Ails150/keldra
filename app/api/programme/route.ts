@@ -78,6 +78,14 @@ export async function GET(request: NextRequest) {
     for (const p of plans) if (!planOf.has(p.task_id)) planOf.set(p.task_id, p);
     const today = base.today;
     const off = projectNonWorking(project.programme_settings, today);
+    const { data: calRows } = await admin
+      .from("site_calendar_changes")
+      .select("summary, changed_by_name, created_at")
+      .eq("project_id", project.id)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    const calHistory = (calRows ?? []).map((r: any) => ({ at: r.created_at, by: r.changed_by_name, summary: r.summary }));
+    const oldHistory = Array.isArray((project.programme_settings as any)?.calendarHistory) ? (project.programme_settings as any).calendarHistory : [];
     const ownerOf = new Map<string, any>();
     for (const o of owners) if (!ownerOf.has(o.task_id)) ownerOf.set(o.task_id, o);
     const noteCount = new Map<string, number>();
@@ -143,7 +151,9 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({
       ...base,
       project: { id: project.id, name: project.name },
-      settings: project.programme_settings ?? {},
+      // Calendar history comes from the append-only site_calendar_changes table;
+      // older entries kept in the settings are shown after it.
+      settings: { ...(project.programme_settings ?? {}), calendarHistory: [...calHistory, ...oldHistory] },
       imports: imports.data ?? [],
       linkCount: linkCount.count ?? 0,
       tasks: out,

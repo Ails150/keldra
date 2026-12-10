@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { HeldUpCard, HeldUpForm, type HeldUpRecord } from "./held-up";
 
 /* Shared live-workspace UI: the forwarding address with a copy button, "Who
    owns this?", the open blocker list, the Unfiled queue and project creation.
@@ -181,13 +182,20 @@ export function WhoOwnsThis({
   people,
   ownerEmailsOn,
   onSaved,
+  allowHeldUp = false,
+  defaultTask = null,
 }: {
   org?: string | null;
   blocker: LiveBlocker;
   people: Workspace["people"];
   ownerEmailsOn: boolean;
   onSaved: (note: string) => void;
+  /** Show the "Needed by a date" / "Held us up on a day" choice (new blockers only). */
+  allowHeldUp?: boolean;
+  defaultTask?: { id: string; code: string; name: string } | null;
 }) {
+  const [mode, setMode] = useState<"needed_by" | "held_up">("needed_by");
+  const [heldUp, setHeldUp] = useState<HeldUpRecord | null>(null);
   const [name, setName] = useState(blocker.owner ?? "");
   const [company, setCompany] = useState(blocker.ownerCompany ?? "");
   const [email, setEmail] = useState(blocker.ownerEmail ?? "");
@@ -224,8 +232,32 @@ export function WhoOwnsThis({
     onSaved(data.emailNote ?? "Saved.");
   }
 
+  if (heldUp) return <div className="mt-3"><HeldUpCard org={org} record={heldUp} canAct /></div>;
+
   return (
     <div className="mt-3 space-y-2 rounded-xl border border-paper-line bg-paper p-3">
+      {allowHeldUp && (
+        <div className="grid grid-cols-2 gap-2">
+          {(
+            [
+              ["needed_by", "Needed by a date"],
+              ["held_up", "Held us up on a day"],
+            ] as const
+          ).map(([m, label]) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => setMode(m)}
+              aria-pressed={mode === m}
+              className={`min-h-[48px] rounded-xl border px-2 text-sm font-semibold ${
+                mode === m ? "border-accent-deep bg-accent-deep text-paper" : "border-paper-line bg-paper-card text-ink"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
       <input list={listId} value={name} onChange={(e) => pickPerson(e.target.value)} placeholder="Owner's name" className={input} />
       <datalist id={listId}>
         {people.map((p) => (
@@ -243,6 +275,16 @@ export function WhoOwnsThis({
         placeholder="Email (no Keldra account needed)"
         className={input}
       />
+      {mode === "held_up" ? (
+        <HeldUpForm
+          org={org}
+          blockerId={blocker.id}
+          owner={{ name, company, email }}
+          defaultTask={defaultTask}
+          onSaved={(r) => setHeldUp(r)}
+        />
+      ) : (
+      <>
       <label className="block text-xs text-ink-mid">
         Needed by
         <input type="date" value={neededBy} onChange={(e) => setNeededBy(e.target.value)} className={`${input} mt-1`} />
@@ -262,6 +304,8 @@ export function WhoOwnsThis({
         {busy ? "Saving…" : "Save owner"}
       </button>
       {error && <p className="text-sm text-red-600">{error}</p>}
+      </>
+      )}
     </div>
   );
 }

@@ -88,13 +88,16 @@ export async function loadOpenBlockers(admin: Admin, orgId: string, cfg: OrgConf
   const { data, error } = await admin
     .from("blockers")
     .select(
-      "id, ref_code, description, title, affects_room, blocker_type, holds_up, needed_by, current_owner, current_owner_org, owner_email, state, status, source, raised_by, raised_date, since_timestamp, cost_per_day, gate, photo_path",
+      "id, ref_code, description, title, affects_room, blocker_type, holds_up, needed_by, current_owner, current_owner_org, owner_email, state, status, source, raised_by, raised_date, since_timestamp, cost_per_day, gate, photo_path, kind",
     )
     .eq("org_id", orgId)
     .order("raised_date", { ascending: false })
     .limit(500);
   if (error) throw new Error(error.message);
-  const open = (data ?? []).filter((b: any) => b.state !== "closed" && b.status !== "closed" && b.status !== "resolved");
+  // "Held us up" records are past events, not open blockers: never listed or chased here.
+  const open = (data ?? []).filter(
+    (b: any) => b.kind !== "held_up" && b.state !== "closed" && b.status !== "closed" && b.status !== "resolved",
+  );
 
   const refs = open.map((b: any) => b.ref_code).filter(Boolean) as string[];
   const replies = new Map<string, LiveBlocker["replies"]>();

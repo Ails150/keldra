@@ -67,11 +67,17 @@ export async function POST(request: NextRequest) {
 
   const at = new Date().toISOString();
   const by = actorLabel(actor);
-  settings.calendar = { region, shutdowns, setBy: by, setAt: at };
-  const history: CalendarChange[] = Array.isArray(settings.calendarHistory) ? settings.calendarHistory : [];
-  settings.calendarHistory = [{ at, by, summary: changes.join("; ") }, ...history].slice(0, 200);
-
-  const { error } = await admin.from("projects").update({ programme_settings: settings }).eq("id", project.id).eq("org_id", orgId);
+  const calendar = { region, shutdowns, setBy: by, setAt: at };
+  // Calendar and its append-only history row (site_calendar_changes) are saved together.
+  const { error } = await admin.rpc("set_site_calendar", {
+    p_org: orgId,
+    p_project: project.id,
+    p_calendar: calendar,
+    p_summary: changes.join("; "),
+    p_user: actor.userId ?? null,
+    p_user_name: by,
+  });
   if (error) return NextResponse.json({ error: `Couldn't save the site calendar: ${error.message}` }, { status: 500 });
+  settings.calendar = calendar;
   return NextResponse.json({ ok: true, calendar: settings.calendar, change: changes.join("; ") });
 }

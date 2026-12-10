@@ -391,14 +391,16 @@ async function openBlockersForTask(
     .select("id")
     .eq("org_id", orgId)
     .eq("task_code", taskCode)
-    .neq("state", "closed");
+    .neq("state", "closed")
+    .neq("kind", "held_up"); // "held us up" records are never chased
   if (byCode && byCode.length > 0) return byCode as { id: string }[];
   const { data: byAsset } = await admin
     .from("blockers")
     .select("id")
     .eq("org_id", orgId)
     .contains("linked_assets", [taskCode])
-    .neq("state", "closed");
+    .neq("state", "closed")
+    .neq("kind", "held_up"); // "held us up" records are never chased
   return (byAsset ?? []) as { id: string }[];
 }
 

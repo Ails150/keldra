@@ -1,5 +1,7 @@
 "use client";
 
+import { HeldUpSummary } from "../../_live/held-up";
+
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { daysOpen, type BaselineTask } from "../../dashboard/lib/baseline-seed";
@@ -139,6 +141,12 @@ function LiveBlockersFor({ org }: { org: string | null }) {
       </header>
       {error && <p className="text-sm text-red-600">{error}</p>}
       {ws && <BlockerList org={org} ws={ws} onChanged={reload} />}
+      {ws && (
+        <section className="mt-6 space-y-2">
+          <h2 className="text-sm font-semibold text-ink">Held us up: time and man hours held up by company</h2>
+          <HeldUpSummary org={org} canAct={ws.role !== "viewer"} />
+        </section>
+      )}
       <Link
         href={`/field/blocked${orgQuery(org)}`}
         className="flex min-h-[56px] w-full items-center justify-center rounded-2xl bg-red-600 text-base font-semibold text-paper active:bg-red-700"

@@ -215,7 +215,15 @@ function NoteForm({ org }: { org: string | null }) {
           <div className="rounded-2xl border border-paper-line bg-paper-card p-4">
             <p className="text-sm font-semibold text-ink">Blocker made. Who owns this?</p>
             {blocker && ws ? (
-              <WhoOwnsThis org={org} blocker={blocker} people={ws.people} ownerEmailsOn={ws.ownerEmailsOn} onSaved={(n) => setOwnerNote(n)} />
+              <WhoOwnsThis
+                org={org}
+                blocker={blocker}
+                people={ws.people}
+                ownerEmailsOn={ws.ownerEmailsOn}
+                onSaved={(n) => setOwnerNote(n)}
+                allowHeldUp
+                defaultTask={savedActivity}
+              />
             ) : (
               <p className="mt-2 text-xs text-ink-mid">Loading…</p>
             )}

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { orgQuery } from "../../_live/live-ui";
 import { useOrgParam } from "../live-home";
 import { ForecastCard } from "../../_live/forecast-view";
+import { HeldUpCard, type HeldUpRecord } from "../../_live/held-up";
 import type { Forecast } from "@/lib/programme/forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -34,6 +35,7 @@ type Activity = {
   planHistory: { qty: number; unit: string; setBy: string; at: string }[];
   programmeQty: { qty: number; unit: string | null } | null;
   forecast: Forecast;
+  heldUp?: HeldUpRecord[];
 };
 
 const when = (iso: string) =>
@@ -94,6 +96,14 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
       </header>
 
       {!a.isMilestone && <ForecastCard f={data.forecast} plannedFinish={a.plannedFinish} />}
+      {(data.heldUp ?? []).length > 0 && (
+        <section className="space-y-2">
+          <h2 className="text-sm font-semibold text-ink">Held us up</h2>
+          {(data.heldUp ?? []).map((r) => (
+            <HeldUpCard key={r.id} org={org} record={r} canAct={data.canEnter} onChanged={load} />
+          ))}
+        </section>
+      )}
 
       {!a.isMilestone && (
         <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
