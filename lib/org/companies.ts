@@ -6,30 +6,30 @@ import { companyKey } from "./company-key";
 
 type Admin = ReturnType<typeof createAdminClient>;
 
-// The workspace's company list: companies added on purpose (kept in
-// org_config.config.companies with who added them and when), plus companies
-// already used on the roster, activity owners and held-up records. Two
-// spellings that differ only in capitals, spaces, punctuation or a Ltd /
-// Limited ending are the same company, so totals and duplicate checks match.
-
-export type CompanyEntry = { name: string; addedBy: string; addedAt: string };
+// The workspace's company list lives in the append-only workspace_companies
+// table: one row per company, with who added it and when, never edited or
+// deleted by the app. Companies already used on the roster, activity owners or
+// held-up records are offered too; the first time one is used for a held-up
+// record it is written to the table ("first use"). Spellings that differ only
+// in capitals, spaces, punctuation, "&"/"and" or a Ltd / Limited ending are the
+// same company (company_key in the database, companyKey here).
 
 export async function listCompanies(admin: Admin, orgId: string): Promise<string[]> {
-  const [cfg, roster, owners, held] = await Promise.all([
-    admin.from("org_config").select("config").eq("org_id", orgId).maybeSingle(),
+  const [table, roster, owners, held] = await Promise.all([
+    admin.from("workspace_companies").select("name").eq("org_id", orgId).order("created_at").limit(5000),
     admin.from("roster").select("company").eq("org_id", orgId).not("company", "is", null).limit(2000),
     admin.from("programme_task_owners").select("company").eq("org_id", orgId).limit(5000),
     admin.from("held_up_records").select("owner_company").eq("org_id", orgId).limit(5000),
   ]);
-  for (const r of [cfg, roster, owners, held]) if (r.error) throw new Error(`Couldn't load the company list: ${r.error.message}`);
-  const added: CompanyEntry[] = Array.isArray((cfg.data?.config as any)?.companies) ? (cfg.data!.config as any).companies : [];
+  for (const r of [table, roster, owners, held]) if (r.error) throw new Error(`Couldn't load the company list: ${r.error.message}`);
   const out = new Map<string, string>();
   const put = (n: unknown) => {
     const name = String(n ?? "").trim().replace(/\s+/g, " ");
     const k = companyKey(name);
     if (k && !out.has(k)) out.set(k, name);
   };
-  for (const c of added) put(c?.name);
+  // The table's spelling wins.
+  for (const r of (table.data ?? []) as any[]) put(r.name);
   for (const r of (roster.data ?? []) as any[]) put(r.company);
   for (const r of (owners.data ?? []) as any[]) put(r.company);
   for (const r of (held.data ?? []) as any[]) put(r.owner_company);
@@ -37,35 +37,47 @@ export async function listCompanies(admin: Admin, orgId: string): Promise<string
 }
 
 /**
- * The company as the workspace spells it. An existing company (any spelling
- * that matches) comes back in the list's spelling. A new one is refused unless
- * `addNew` is set, in which case it is added once, with who and when.
+ * The company as the workspace spells it, making sure it is in the
+ * append-only table. An existing company (any matching spelling) comes back in
+ * the list's spelling. A new one is refused unless `addNew` is set.
  */
 export async function resolveCompany(
   admin: Admin,
   orgId: string,
   input: string,
-  opts: { addNew: boolean; actor: string },
+  opts: { addNew: boolean; actor: string; actorUserId?: string | null },
 ): Promise<{ ok: true; name: string; added: boolean } | { ok: false; error: string }> {
   const name = input.trim().replace(/\s+/g, " ").slice(0, 120);
   const key = companyKey(name);
   if (!key) return { ok: false, error: "Pick the company." };
-  const list = await listCompanies(admin, orgId);
-  const hit = list.find((c) => companyKey(c) === key);
-  if (hit) return { ok: true, name: hit, added: false };
-  if (!opts.addNew) return { ok: false, error: "Pick the company from the list, or add it as a new company." };
 
-  // Re-read just before writing so nothing else in the settings is lost.
-  const { data: row } = await admin.from("org_config").select("config").eq("org_id", orgId).maybeSingle();
-  const config = { ...((row?.config as Record<string, any> | null) ?? {}) };
-  const companies: CompanyEntry[] = Array.isArray(config.companies) ? [...config.companies] : [];
-  if (!companies.some((c) => companyKey(c?.name ?? "") === key)) {
-    companies.push({ name, addedBy: opts.actor, addedAt: new Date().toISOString() });
+  const inTable = async () => {
+    const { data, error } = await admin.from("workspace_companies").select("name").eq("org_id", orgId).eq("name_key", key).maybeSingle();
+    if (error) throw new Error(`Couldn't check the company list: ${error.message}`);
+    return (data?.name as string | undefined) ?? null;
+  };
+  const existing = await inTable();
+  if (existing) return { ok: true, name: existing, added: false };
+
+  const list = await listCompanies(admin, orgId);
+  const used = list.find((c) => companyKey(c) === key) ?? null;
+  if (!used && !opts.addNew) return { ok: false, error: "Pick the company from the list, or add it as a new company." };
+
+  const spelling = used ?? name;
+  const { error } = await admin.from("workspace_companies").insert({
+    org_id: orgId,
+    name: spelling,
+    source: used ? "first_use" : "added",
+    added_by_user: opts.actorUserId ?? null,
+    added_by_name: opts.actor,
+  });
+  if (error) {
+    // Someone else added the same company a moment ago: use theirs.
+    if (/duplicate key|unique/i.test(error.message)) {
+      const again = await inTable();
+      if (again) return { ok: true, name: again, added: false };
+    }
+    return { ok: false, error: `Couldn't add the company: ${error.message}` };
   }
-  config.companies = companies;
-  const { error } = row
-    ? await admin.from("org_config").update({ config }).eq("org_id", orgId)
-    : await admin.from("org_config").insert({ org_id: orgId, config });
-  if (error) return { ok: false, error: `Couldn't add the company: ${error.message}` };
-  return { ok: true, name, added: true };
+  return { ok: true, name: spelling, added: !used };
 }

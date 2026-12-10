@@ -48,7 +48,7 @@ export async function POST(request: NextRequest) {
   // The company must come from the workspace's list (or be added once as new),
   // so spellings always match for duplicate checks and per-company totals.
   const admin = createAdminClient();
-  const co = await resolveCompany(admin, orgId, company, { addNew: body.newCompany === true, actor: actorLabel(actor) });
+  const co = await resolveCompany(admin, orgId, company, { addNew: body.newCompany === true, actor: actorLabel(actor), actorUserId: actor.userId });
   if (!co.ok) return NextResponse.json({ error: co.error }, { status: 400 });
 
   const r = await saveHeldUp(admin, {
