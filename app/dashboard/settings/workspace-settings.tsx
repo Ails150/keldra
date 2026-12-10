@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-type View = { ownerEmails: boolean; dailySummary: boolean; allowedSenders: string[] };
+type View = { ownerEmails: boolean; dailySummary: boolean; allowedSenders: string[]; holdupChase: boolean; holdupChaseEmails: boolean };
 
 const input =
   "w-full min-h-[44px] rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink outline-none focus:border-accent";
@@ -102,6 +102,20 @@ export default function WorkspaceSettings() {
           on={v.dailySummary}
           busy={busy}
           onChange={(on) => save({ dailySummary: on })}
+        />
+        <Switch
+          label="Chase and escalate overdue hold-ups"
+          hint="The day after a hold-up's needed-by date: chase the owner. 2 days later: escalate to the activity's accountable person. 2 days after that: escalate to the org admin. Each step goes on the hold-up's history. Nothing is emailed unless the switch below is on."
+          on={v.holdupChase}
+          busy={busy}
+          onChange={(on) => save({ holdupChase: on })}
+        />
+        <Switch
+          label="Email each chase and escalation"
+          hint="Emails the person at each step, from the hold-up's own address. Needs chasing switched on."
+          on={v.holdupChaseEmails}
+          busy={busy || !v.holdupChase}
+          onChange={(on) => save({ holdupChaseEmails: on })}
         />
       </div>
 

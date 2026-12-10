@@ -371,6 +371,7 @@ export function BlockerList({
           )}
           {b.holdsUp && <p className="mt-1 text-xs text-ink-mid">Holds up: {b.holdsUp}</p>}
           {ws.project && <BlockerActivity org={org} blocker={b} canEdit={ws.role !== "viewer"} onChanged={onChanged} />}
+          {ws.role !== "viewer" && <ClearBlocker org={org} blockerId={b.id} onCleared={(n) => { setNote(n); onChanged(); }} />}
           {b.photoUrl && (
             <a href={b.photoUrl} target="_blank" rel="noreferrer" className="mt-1 inline-block text-xs text-accent-deep underline">
               View photo
@@ -609,5 +610,49 @@ function BlockerActivity({
         </button>
       )}
     </p>
+  );
+}
+
+/** "Mark cleared": stops chasing; recorded with who, when and an optional note. */
+function ClearBlocker({ org, blockerId, onCleared }: { org?: string | null; blockerId: string; onCleared: (note: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function clear() {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const res = await fetch("/api/blockers/clear", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ org: org ?? undefined, blockerId, note }),
+    });
+    const d = (await res.json().catch(() => ({}))) as { error?: string };
+    setBusy(false);
+    if (!res.ok) return setError(d.error ?? "Couldn't clear it.");
+    setOpen(false);
+    onCleared("Marked cleared. Chasing has stopped.");
+  }
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="mt-2 text-xs font-semibold text-emerald-700">
+        Mark cleared
+      </button>
+    );
+  }
+  return (
+    <div className="mt-2 space-y-2 rounded-xl border border-emerald-300 bg-emerald-50 p-3">
+      <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="How was it cleared? (optional)" className={input} />
+      <div className="flex gap-2">
+        <button type="button" onClick={clear} disabled={busy} className="min-h-[44px] flex-1 rounded-xl bg-emerald-700 text-sm font-semibold text-white disabled:opacity-50">
+          {busy ? "Saving…" : "Mark cleared"}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} className="min-h-[44px] flex-1 rounded-xl border border-paper-line bg-paper-card text-sm font-semibold text-ink">
+          Cancel
+        </button>
+      </div>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+    </div>
   );
 }

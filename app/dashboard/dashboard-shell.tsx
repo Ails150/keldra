@@ -925,6 +925,19 @@ function RealWorkspaceStart({ orgName, userName, programmeCount }: { orgName: st
           </li>
         </ol>
       )}
+      {(
+        <nav className="mt-6 flex flex-wrap gap-x-6 gap-y-2 text-sm font-semibold">
+          <Link href="/dashboard/holding-back" className="text-accent hover:text-accent-deep">
+            Holding back →
+          </Link>
+          <Link href="/dashboard/people" className="text-accent hover:text-accent-deep">
+            People →
+          </Link>
+          <Link href="/dashboard/audit" className="text-accent hover:text-accent-deep">
+            Audit →
+          </Link>
+        </nav>
+      )}
       <Link
         href="/field"
         className="mt-8 flex min-h-[48px] items-center justify-center rounded-2xl border-2 border-paper-line text-sm font-semibold text-ink md:hidden"
