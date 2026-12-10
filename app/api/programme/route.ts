@@ -21,7 +21,7 @@ export async function GET(request: NextRequest) {
     canEnter: CAN_ENTER.has(actor.role),
     canSetOwner: CAN_SET_OWNER.has(actor.role),
   };
-  if (!project) return NextResponse.json({ ...base, project: null, settings: {}, imports: [], tasks: [], subs: [] });
+  if (!project) return NextResponse.json({ ...base, project: null, settings: {}, imports: [], tasks: [] });
 
   try {
     const [tasks, calendars, progress, imports, linkCount, owners, notes] = await Promise.all([
@@ -57,7 +57,7 @@ export async function GET(request: NextRequest) {
       fetchAll<any>((a, b) =>
         admin
           .from("programme_task_owners")
-          .select("task_id, accountable_name, accountable_email, company, set_by_name, created_at")
+          .select("task_id, accountable_name, accountable_email, company, set_by_name, created_at, batch_label")
           .eq("project_id", project.id)
           .order("created_at", { ascending: false })
           .range(a, b),
@@ -78,11 +78,11 @@ export async function GET(request: NextRequest) {
       if (!latest.has(p.task_id)) latest.set(p.task_id, p);
       entries.set(p.task_id, (entries.get(p.task_id) ?? 0) + 1);
     }
-    const subs = new Map<string, number>();
+    // Per-company grouping uses the accountable company set per activity
+    // (owner.company), worked out by the pages — never this import label.
     const out = tasks.map((t) => {
       const last = latest.get(t.id);
       const sub = t.sub_company ?? null;
-      subs.set(sub ?? "", (subs.get(sub ?? "") ?? 0) + 1);
       return {
         id: t.id,
         code: t.code,
@@ -126,7 +126,6 @@ export async function GET(request: NextRequest) {
       imports: imports.data ?? [],
       linkCount: linkCount.count ?? 0,
       tasks: out,
-      subs: [...subs.entries()].map(([sub, count]) => ({ sub: sub || null, count })).sort((a, b) => b.count - a.count),
     });
   } catch (e) {
     return NextResponse.json({ error: `Couldn't load the programme: ${(e as Error).message}` }, { status: 500 });

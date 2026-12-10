@@ -33,7 +33,7 @@ export async function GET(request: NextRequest) {
   const [owners, notes, progress] = await Promise.all([
     admin
       .from("programme_task_owners")
-      .select("accountable_name, accountable_email, company, set_by_name, created_at")
+      .select("accountable_name, accountable_email, company, set_by_name, created_at, batch_label")
       .eq("task_id", id)
       .order("created_at", { ascending: false })
       .limit(50),

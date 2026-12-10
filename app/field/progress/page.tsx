@@ -5,6 +5,7 @@ import Link from "next/link";
 import { orgQuery } from "../../_live/live-ui";
 import { useProgramme, type ProgrammeTask } from "../../_live/programme-data";
 import { useOrgParam } from "../live-home";
+import { NO_COMPANY, companyCounts, matchesCompany } from "../../_live/programme-groups";
 
 // Phone daily progress: today's tasks first (in progress, or due to be), then
 // the next 7 days, then search. Tap a task → % complete, people, hours → Save.
@@ -26,7 +27,7 @@ export default function ProgressPage() {
 
 function Progress({ org }: { org: string | null }) {
   const { data, error, reload } = useProgramme(org);
-  const [sub, setSub] = useState("");
+  const [company, setCompany] = useState("");
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const q = orgQuery(org);
@@ -35,7 +36,7 @@ function Progress({ org }: { org: string | null }) {
     if (!data) return null;
     const today = data.today;
     const week = addDays(today, 7);
-    const tasks = data.tasks.filter((t) => !t.isMilestone && (!sub || (t.sub ?? "") === sub));
+    const tasks = data.tasks.filter((t) => !t.isMilestone && matchesCompany(t, company));
     const todayList: ProgrammeTask[] = [];
     const next: ProgrammeTask[] = [];
     for (const t of tasks) {
@@ -55,7 +56,8 @@ function Progress({ org }: { org: string | null }) {
       ? tasks.filter((t) => t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)).slice(0, 40)
       : [];
     return { todayList, next, found, doneToday: tasks.filter((t) => t.last?.date === today).length };
-  }, [data, sub, search]);
+  }, [data, company, search]);
+  const companies = useMemo(() => (data ? companyCounts(data.tasks.filter((t) => !t.isMilestone)) : []), [data]);
 
   return (
     <div className="space-y-4">
@@ -77,20 +79,25 @@ function Progress({ org }: { org: string | null }) {
       )}
       {data && data.tasks.length > 0 && groups && (
         <>
-          {data.subs.length > 1 && (
+          {companies.length > 1 && (
             <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-              {[{ sub: "", label: "All" }, ...data.subs.map((s) => ({ sub: s.sub ?? "", label: s.sub ?? "No sub" }))].map((s) => (
+              {[{ key: "", label: "All" }, ...companies.map((c) => ({ key: c.company ?? NO_COMPANY, label: `${c.company ?? NO_COMPANY} (${c.count})` }))].map((c) => (
                 <button
-                  key={s.sub || "__all"}
-                  onClick={() => setSub(s.sub)}
+                  key={c.key || "__all"}
+                  onClick={() => setCompany(c.key)}
                   className={`shrink-0 rounded-full px-3 py-1.5 text-sm font-medium ${
-                    sub === s.sub ? "bg-accent-deep text-paper" : "border border-paper-line text-ink"
+                    company === c.key ? "bg-accent-deep text-paper" : "border border-paper-line text-ink"
                   }`}
                 >
-                  {s.label}
+                  {c.label}
                 </button>
               ))}
             </div>
+          )}
+          {data.canSetOwner && (
+            <Link href={`/field/owners${q}`} className="block text-sm font-medium text-accent">
+              Set owners in bulk →
+            </Link>
           )}
           <input
             className="w-full min-h-[44px] rounded-xl border border-paper-line bg-paper-card px-3 text-base text-ink outline-none focus:border-accent"
@@ -135,7 +142,7 @@ function TaskGroup(props: {
           <TaskRow key={t.id} t={t} {...props} />
         ))}
       </ul>
-      {props.tasks.length > 60 && <p className="mt-2 text-xs text-ink-mid">Showing 60. Pick a sub or search to narrow down.</p>}
+      {props.tasks.length > 60 && <p className="mt-2 text-xs text-ink-mid">Showing 60. Pick a company or search to narrow down.</p>}
     </section>
   );
 }
@@ -157,8 +164,7 @@ function TaskRow({
             {t.name}
           </p>
           <p className="mt-0.5 text-xs text-ink-mid">
-            {t.code}
-            {t.sub && ` · ${t.sub}`} · finish {t.plannedFinish ?? "—"}
+            {t.code} · finish {t.plannedFinish ?? "—"}
             {late && <span className="text-red-600"> (past)</span>}
           </p>
           <p className={`mt-0.5 text-xs ${t.owner ? "text-ink" : "font-semibold text-red-600"}`}>

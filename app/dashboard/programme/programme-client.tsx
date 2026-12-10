@@ -17,6 +17,8 @@ import {
 } from "@/lib/programme/mapping";
 import type { ParsedProgramme, SubRule } from "@/lib/programme/types";
 import { useProgramme, type ProgrammeData } from "../../_live/programme-data";
+import { NO_COMPANY, companyCounts, companyOf, matchesCompany } from "../../_live/programme-groups";
+import { BulkOwners } from "../../_live/bulk-owners";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -77,7 +79,7 @@ export default function ProgrammeClient({ org }: { org: string | null }) {
             </Link>
           </p>
           {data.canImport && <Importer org={org} data={data} onDone={reload} />}
-          <Loaded data={data} />
+          <Loaded data={data} org={org} reload={reload} />
         </>
       )}
     </main>
@@ -329,15 +331,20 @@ function Importer({ org, data, onDone }: { org: string | null; data: ProgrammeDa
   );
 }
 
-function Loaded({ data }: { data: ProgrammeData }) {
+function Loaded({ data, org, reload }: { data: ProgrammeData; org: string | null; reload: () => void }) {
   const [search, setSearch] = useState("");
-  const [sub, setSub] = useState<string>("");
+  const [company, setCompany] = useState<string>("");
+  const [bulk, setBulk] = useState(false);
+  const companies = useMemo(() => companyCounts(data.tasks), [data.tasks]);
   if (!data.tasks.length) return null;
   const s = search.trim().toLowerCase();
   const rows = data.tasks.filter(
-    (t) => (!sub || (t.sub ?? "") === sub) && (!s || t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)),
+    (t) => matchesCompany(t, company) && (!s || t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)),
   );
+  const shownLabel =
+    [s ? `search "${search.trim()}"` : "", company ? `company: ${company}` : ""].filter(Boolean).join(", ") || "all activities";
   const last = data.imports[0];
+  const noOwner = data.tasks.filter((t) => !t.owner).length;
   return (
     <section className={`mt-6 ${card}`}>
       <h2 className="text-sm font-semibold text-ink">Loaded programme</h2>
@@ -347,24 +354,39 @@ function Loaded({ data }: { data: ProgrammeData }) {
           {last.file_name ?? last.source.toUpperCase()} · {data.imports.length} import{data.imports.length === 1 ? "" : "s"} so far
         </p>
       )}
+      <p className="mt-1 text-xs text-ink-mid">
+        {data.tasks.length - noOwner} of {data.tasks.length} activities have an accountable person and company
+        {noOwner ? ` · ${noOwner} with no owner yet` : ""}.
+      </p>
       <div className="mt-3 flex flex-wrap gap-2">
         <input className={`${sel} flex-1`} placeholder="Search activity ID or name" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className={sel} value={sub} onChange={(e) => setSub(e.target.value)}>
-          <option value="">All subs</option>
-          {data.subs.map((x) => (
-            <option key={x.sub ?? ""} value={x.sub ?? ""}>
-              {x.sub ?? "No sub"} ({x.count})
+        <select className={sel} value={company} onChange={(e) => setCompany(e.target.value)}>
+          <option value="">All companies</option>
+          {companies.map((x) => (
+            <option key={x.company ?? NO_COMPANY} value={x.company ?? NO_COMPANY}>
+              {x.company ?? NO_COMPANY} ({x.count})
             </option>
           ))}
         </select>
+        {data.canSetOwner && (
+          <button type="button" className={btn} onClick={() => setBulk((b) => !b)}>
+            {bulk ? "Close" : "Set owners in bulk"}
+          </button>
+        )}
       </div>
+      {bulk && data.canSetOwner && (
+        <div className="mt-3 rounded-xl border border-paper-line bg-paper p-4">
+          <h3 className="mb-2 text-sm font-semibold text-ink">Set the accountable person and company on many activities</h3>
+          <BulkOwners data={data} org={org} shown={rows} shownLabel={`Filtered list: ${shownLabel}`} onDone={reload} />
+        </div>
+      )}
       <div className="mt-3 overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="text-ink-mid">
             <tr>
               <th className="py-1 pr-2">ID</th>
               <th className="py-1 pr-2">Activity</th>
-              <th className="py-1 pr-2">Sub</th>
+              <th className="py-1 pr-2">Accountable</th>
               <th className="py-1 pr-2">Baseline finish</th>
               <th className="py-1 pr-2">Current finish</th>
               <th className="py-1 pr-2">Days</th>
@@ -380,7 +402,9 @@ function Loaded({ data }: { data: ProgrammeData }) {
                   {t.name}
                   {t.isCritical && <span className="ml-1 text-red-600" title="Critical">●</span>}
                 </td>
-                <td className="py-1 pr-2">{t.sub ?? "—"}</td>
+                <td className="py-1 pr-2">
+                  {t.owner ? `${t.owner.name} · ${companyOf(t)}` : <span className="text-red-600">No owner</span>}
+                </td>
                 <td className="py-1 pr-2">{t.baselineFinish ?? "—"}</td>
                 <td className="py-1 pr-2">{t.actualFinish ?? t.plannedFinish ?? "—"}</td>
                 <td className="py-1 pr-2">{t.durationDays ?? "—"}</td>

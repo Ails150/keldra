@@ -43,10 +43,19 @@ export type ActivityOwner = {
   company: string;
   setBy: string;
   at: string;
+  /** What was picked when this was set in bulk, e.g. "WBS group: Construction / COLO L2". */
+  batch: string | null;
 };
 
 export function ownerFromRow(r: any): ActivityOwner {
-  return { name: r.accountable_name, email: r.accountable_email ?? null, company: r.company, setBy: r.set_by_name, at: r.created_at };
+  return {
+    name: r.accountable_name,
+    email: r.accountable_email ?? null,
+    company: r.company,
+    setBy: r.set_by_name,
+    at: r.created_at,
+    batch: r.batch_label ?? null,
+  };
 }
 
 // A programme activity in this workspace's project that hasn't been removed by a re-import.

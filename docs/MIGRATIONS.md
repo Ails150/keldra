@@ -43,7 +43,8 @@ dependency order. Where two files share a date, the dependency is noted.
 | 29 | `supabase-programme-baseline.sql` | `import_programme()` uses the file's own baseline columns (e.g. P6 "BL Project Start/Finish") when present; replaces the function only, no rows changed | yes |
 | 30 | `supabase-membership-history.sql` | `membership_events`: append-only history of who was added to which workspace, role, by whom, when; no existing rows changed | yes |
 | 31 | `supabase-membership-events-v2.sql` | widens `membership_events.event` to: invited, accepted, added, role_changed, removed, suspended, reactivated, invite_cancelled, invite_link_created, invite_link_revoked, name_changed; no rows changed | yes |
-| 32 | `supabase-slice1-owners-notes.sql` | `programme_task_owners` (append-only owner history per activity: name, company, optional email, set by, when) and `site_notes.task_id` (note on an activity); no rows changed | **not yet** |
+| 32 | `supabase-slice1-owners-notes.sql` | `programme_task_owners` (append-only owner history per activity: name, company, optional email, set by, when) and `site_notes.task_id` (note on an activity); no rows changed | yes |
+| 33 | `supabase-slice1b-bulk-owners.sql` | `programme_task_owners.batch_id` and `batch_label` (ties together the per-activity rows of one bulk owner change and says what was picked); no rows changed | **not yet** |
 
 Read-only checks, not migrations — run any time:
 

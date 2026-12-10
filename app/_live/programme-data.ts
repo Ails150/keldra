@@ -16,6 +16,7 @@ export type ProgrammeTask = {
   code: string;
   name: string;
   wbs: string | null;
+  /** Import label from the programme's sub rule. Not used for per-company views: those use owner.company. */
   sub: string | null;
   baselineStart: string | null;
   baselineFinish: string | null;
@@ -37,7 +38,7 @@ export type ProgrammeTask = {
   noteCount: number;
 };
 
-export type ActivityOwner = { name: string; email: string | null; company: string; setBy: string; at: string };
+export type ActivityOwner = { name: string; email: string | null; company: string; setBy: string; at: string; batch?: string | null };
 
 export type ProgrammeData = {
   today: string;
@@ -49,7 +50,6 @@ export type ProgrammeData = {
   imports: any[];
   linkCount?: number;
   tasks: ProgrammeTask[];
-  subs: { sub: string | null; count: number }[];
 };
 
 export function useProgramme(org: string | null) {

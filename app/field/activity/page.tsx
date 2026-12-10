@@ -12,7 +12,7 @@ import { useOrgParam } from "../live-home";
 // kept with who made it and when), the notes attached to it, and its daily
 // progress entries.
 
-type Owner = { name: string; email: string | null; company: string; setBy: string; at: string };
+type Owner = { name: string; email: string | null; company: string; setBy: string; at: string; batch?: string | null };
 type Activity = {
   today: string;
   canSetOwner: boolean;
@@ -74,7 +74,6 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
         </h1>
         <p className="mt-1 text-xs text-ink-mid">
           {a.code}
-          {a.sub && ` · ${a.sub}`}
           {a.wbs && ` · ${a.wbs}`}
         </p>
         <p className="mt-1 text-xs text-ink-mid">
@@ -92,7 +91,7 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
             <p className="mt-1 text-base font-semibold text-ink">{data.owner.name}</p>
             <p className="text-sm text-ink">{data.owner.company}</p>
             {data.owner.email && <p className="text-xs text-ink-mid">{data.owner.email}</p>}
-            <p className="mt-1 text-[11px] text-ink-mid">Set by {data.owner.setBy} · {when(data.owner.at)}</p>
+            <p className="mt-1 text-[11px] text-ink-mid">Set by {data.owner.setBy} · {when(data.owner.at)}{data.owner.batch ? ` · in bulk (${data.owner.batch})` : ""}</p>
           </>
         ) : (
           <p className="mt-1 text-sm font-semibold text-red-600">No one accountable yet</p>
@@ -126,7 +125,7 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
           <ul className="mt-2 space-y-1 border-t border-paper-line pt-2">
             {data.ownerHistory.slice(1).map((o, i) => (
               <li key={i} className="text-xs text-ink-mid">
-                {o.name} · {o.company} — set by {o.setBy}, {when(o.at)}
+                {o.name} · {o.company} — set by {o.setBy}, {when(o.at)}{o.batch ? `, in bulk (${o.batch})` : ""}
               </li>
             ))}
           </ul>
