@@ -44,7 +44,8 @@ dependency order. Where two files share a date, the dependency is noted.
 | 30 | `supabase-membership-history.sql` | `membership_events`: append-only history of who was added to which workspace, role, by whom, when; no existing rows changed | yes |
 | 31 | `supabase-membership-events-v2.sql` | widens `membership_events.event` to: invited, accepted, added, role_changed, removed, suspended, reactivated, invite_cancelled, invite_link_created, invite_link_revoked, name_changed; no rows changed | yes |
 | 32 | `supabase-slice1-owners-notes.sql` | `programme_task_owners` (append-only owner history per activity: name, company, optional email, set by, when) and `site_notes.task_id` (note on an activity); no rows changed | yes |
-| 33 | `supabase-slice1b-bulk-owners.sql` | `programme_task_owners.batch_id` and `batch_label` (ties together the per-activity rows of one bulk owner change and says what was picked); no rows changed | **not yet** |
+| 33 | `supabase-slice1b-bulk-owners.sql` | `programme_task_owners.batch_id` and `batch_label` (ties together the per-activity rows of one bulk owner change and says what was picked); no rows changed | yes |
+| 34 | `supabase-slice2-quantities.sql` | `programme_task_plans` (append-only planned quantity and unit per activity, set on the phone, never touched by a re-import) and `task_progress.qty_done` (quantity done in the daily entry; `pct_complete` becomes optional, one of the two required); no rows changed | **not yet** |
 
 Read-only checks, not migrations — run any time:
 

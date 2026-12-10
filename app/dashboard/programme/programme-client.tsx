@@ -410,7 +410,13 @@ function Loaded({ data, org, reload }: { data: ProgrammeData; org: string | null
                 <td className="py-1 pr-2">{t.durationDays ?? "—"}</td>
                 <td className="py-1 pr-2">{t.plannedPeople ?? "—"}</td>
                 <td className="py-1 pr-2">
-                  {t.last ? `${t.last.pct}% (${t.last.date})` : t.programmePct !== null ? `${t.programmePct}% (programme)` : "—"}
+                  {t.plan
+                    ? `${Math.round(t.forecast.doneSoFar * 10) / 10}/${t.plan.qty} ${t.plan.unit}`
+                    : t.last?.pct != null
+                      ? `${t.last.pct}% (${t.last.date})`
+                      : t.programmePct !== null
+                        ? `${t.programmePct}% (programme)`
+                        : "—"}
                 </td>
               </tr>
             ))}

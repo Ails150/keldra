@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
-import { CAN_ENTER, CAN_SET_OWNER, ownerFromRow, workspaceProject } from "@/lib/programme/server";
+import { CAN_ENTER, CAN_SET_OWNER, currentPlan, forecastFor, ownerFromRow, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -23,14 +23,14 @@ export async function GET(request: NextRequest) {
   const { data: t } = await admin
     .from("programme_tasks")
     .select(
-      "id, code, name, wbs_path, sub_company, baseline_start, baseline_finish, planned_start, planned_finish, actual_start, actual_finish, programme_pct, is_critical, is_milestone, removed_at",
+      "id, code, name, wbs_path, sub_company, baseline_start, baseline_finish, planned_start, planned_finish, actual_start, actual_finish, programme_pct, is_critical, is_milestone, removed_at, quantity, unit",
     )
     .eq("id", id)
     .eq("project_id", project.id)
     .maybeSingle<any>();
   if (!t) return NextResponse.json({ error: "Activity not found in this programme." }, { status: 404 });
 
-  const [owners, notes, progress] = await Promise.all([
+  const [owners, notes, progress, plans] = await Promise.all([
     admin
       .from("programme_task_owners")
       .select("accountable_name, accountable_email, company, set_by_name, created_at, batch_label")
@@ -46,11 +46,23 @@ export async function GET(request: NextRequest) {
       .limit(100),
     admin
       .from("task_progress")
-      .select("entry_date, pct_complete, people, hours_each, entered_by_name, created_at")
+      .select("entry_date, pct_complete, qty_done, people, hours_each, entered_by_name, created_at")
       .eq("task_id", id)
       .order("created_at", { ascending: false })
-      .limit(30),
+      .limit(2000),
+    admin
+      .from("programme_task_plans")
+      .select("planned_qty, unit, set_by_name, created_at")
+      .eq("task_id", id)
+      .order("created_at", { ascending: false })
+      .limit(50),
   ]);
+  if (progress.error) return NextResponse.json({ error: `Couldn't load progress: ${progress.error.message}` }, { status: 500 });
+  if (plans.error) return NextResponse.json({ error: `Couldn't load the planned quantity: ${plans.error.message}` }, { status: 500 });
+  const today = todayLondon();
+  const planRows = (plans.data ?? []) as any[];
+  const plan = currentPlan(t, planRows[0] ?? null);
+  const forecast = forecastFor(t, plan, (progress.data ?? []) as any[], today);
   if (owners.error) return NextResponse.json({ error: `Couldn't load the owner: ${owners.error.message}` }, { status: 500 });
   if (notes.error) return NextResponse.json({ error: `Couldn't load the notes: ${notes.error.message}` }, { status: 500 });
 
@@ -73,7 +85,11 @@ export async function GET(request: NextRequest) {
 
   const history = (owners.data ?? []).map(ownerFromRow);
   return NextResponse.json({
-    today: todayLondon(),
+    today,
+    plan,
+    planHistory: planRows.map((r) => ({ qty: Number(r.planned_qty), unit: r.unit, setBy: r.set_by_name, at: r.created_at })),
+    programmeQty: t.quantity === null ? null : { qty: Number(t.quantity), unit: t.unit ?? null },
+    forecast,
     canSetOwner: CAN_SET_OWNER.has(actor.role),
     canEnter: CAN_ENTER.has(actor.role),
     activity: {
@@ -108,7 +124,8 @@ export async function GET(request: NextRequest) {
     })),
     progress: ((progress.data ?? []) as any[]).map((p) => ({
       date: p.entry_date,
-      pct: Number(p.pct_complete),
+      pct: p.pct_complete === null ? null : Number(p.pct_complete),
+      qty: p.qty_done === null ? null : Number(p.qty_done),
       people: Number(p.people),
       hoursEach: Number(p.hours_each),
       by: p.entered_by_name,

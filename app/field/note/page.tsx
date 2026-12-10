@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { orgQuery, useWorkspace, WhoOwnsThis } from "../../_live/live-ui";
-import { useProgramme } from "../../_live/programme-data";
+import { progressPct, useProgramme } from "../../_live/programme-data";
 import { useOrgParam } from "../live-home";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -75,7 +75,7 @@ function NoteForm({ org }: { org: string | null }) {
   const taskOptions = s
     ? tasks.filter((t) => t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)).slice(0, 12)
     : tasks
-        .filter((t) => !t.actualFinish && (t.last?.pct ?? t.programmePct ?? 0) < 100 && ((t.last?.pct ?? t.programmePct ?? 0) > 0 || !!t.actualStart || (!!t.plannedStart && t.plannedStart <= today)))
+        .filter((t) => !t.actualFinish && progressPct(t) < 100 && (progressPct(t) > 0 || !!t.actualStart || (!!t.plannedStart && t.plannedStart <= today)))
         .slice(0, 12);
 
   useEffect(() => {

@@ -1,5 +1,7 @@
 import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Forecast, ForecastEntry } from "./forecast";
+import { forecastActivity } from "./forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -69,4 +71,55 @@ export async function workspaceTask(admin: SupabaseClient, projectId: string, ta
     .is("removed_at", null)
     .maybeSingle<{ id: string; code: string; name: string }>();
   return data ?? null;
+}
+
+// ── Slice 2: planned quantity and forecast ────────────────────────────────
+
+
+/** The planned quantity in use: Johnny's (set on the phone, newest wins) or, failing that, the programme's own. */
+export type ActivityPlan = {
+  qty: number;
+  unit: string;
+  source: "phone" | "programme";
+  setBy: string | null;
+  at: string | null;
+};
+
+export function currentPlan(task: any, latestPlanRow: any | null): ActivityPlan | null {
+  if (latestPlanRow) {
+    return {
+      qty: Number(latestPlanRow.planned_qty),
+      unit: latestPlanRow.unit,
+      source: "phone",
+      setBy: latestPlanRow.set_by_name,
+      at: latestPlanRow.created_at,
+    };
+  }
+  const q = task.quantity === null || task.quantity === undefined ? null : Number(task.quantity);
+  if (q && q > 0) return { qty: q, unit: task.unit || "units", source: "programme", setBy: null, at: null };
+  return null;
+}
+
+export function entryFromRow(p: any): ForecastEntry {
+  return {
+    date: p.entry_date,
+    qty: p.qty_done === null || p.qty_done === undefined ? null : Number(p.qty_done),
+    pct: p.pct_complete === null || p.pct_complete === undefined ? null : Number(p.pct_complete),
+    people: Number(p.people),
+    hoursEach: Number(p.hours_each),
+    at: p.created_at,
+  };
+}
+
+export function forecastFor(task: any, plan: ActivityPlan | null, progressRows: any[], today: string): Forecast {
+  return forecastActivity({
+    plannedQty: plan?.qty ?? null,
+    unit: plan?.unit ?? null,
+    plannedStart: task.planned_start,
+    plannedFinish: task.planned_finish,
+    done: !!task.actual_finish,
+    startPct: task.programme_pct === null || task.programme_pct === undefined ? null : Number(task.programme_pct),
+    entries: progressRows.map(entryFromRow),
+    today,
+  });
 }

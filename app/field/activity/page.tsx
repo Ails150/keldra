@@ -4,13 +4,17 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { orgQuery } from "../../_live/live-ui";
 import { useOrgParam } from "../live-home";
+import { ForecastCard } from "../../_live/forecast-view";
+import type { Forecast } from "@/lib/programme/forecast";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 // Phone activity screen (/field/activity?id=…): one programme activity with
 // its accountable person and company (set or change it here; every change is
 // kept with who made it and when), the notes attached to it, and its daily
-// progress entries.
+// progress entries. Slice 2: the planned quantity (set or change it here) and
+// the forecast — ahead or behind, forecast finish at the current rate, extra
+// men needed to hit the planned finish.
 
 type Owner = { name: string; email: string | null; company: string; setBy: string; at: string; batch?: string | null };
 type Activity = {
@@ -25,7 +29,11 @@ type Activity = {
   owner: Owner | null;
   ownerHistory: Owner[];
   notes: { id: string; at: string; author: string; body: string; input: string; area: string | null; flagged: string | null; blocker: string | null; photoUrl: string | null }[];
-  progress: { date: string; pct: number; people: number; hoursEach: number; by: string | null; at: string }[];
+  progress: { date: string; pct: number | null; qty: number | null; people: number; hoursEach: number; by: string | null; at: string }[];
+  plan: { qty: number; unit: string; source: "phone" | "programme"; setBy: string | null; at: string | null } | null;
+  planHistory: { qty: number; unit: string; setBy: string; at: string }[];
+  programmeQty: { qty: number; unit: string | null } | null;
+  forecast: Forecast;
 };
 
 const when = (iso: string) =>
@@ -45,6 +53,7 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
+  const [editingPlan, setEditingPlan] = useState(false);
   const q = orgQuery(org);
   const sep = q ? "&" : "?";
 
@@ -83,6 +92,59 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
         </p>
         {a.removed && <p className="mt-1 text-xs text-amber-700">Removed from the programme by a later import.</p>}
       </header>
+
+      {!a.isMilestone && <ForecastCard f={data.forecast} plannedFinish={a.plannedFinish} />}
+
+      {!a.isMilestone && (
+        <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
+          <p className="text-xs font-semibold uppercase tracking-wide text-ink-mid">Planned quantity</p>
+          {data.plan ? (
+            <>
+              <p className="mt-1 text-base font-semibold text-ink">
+                {data.plan.qty.toLocaleString("en-GB")} {data.plan.unit}
+              </p>
+              <p className="mt-1 text-[11px] text-ink-mid">
+                {data.plan.source === "phone"
+                  ? `Set by ${data.plan.setBy} · ${when(data.plan.at!)}`
+                  : "From the programme. Set your own to replace it; a re-import never overwrites yours."}
+              </p>
+            </>
+          ) : (
+            <p className="mt-1 text-sm text-ink-mid">
+              None yet, so daily entries use % complete. Add one (e.g. 1,200 m of cable) to enter quantities instead.
+            </p>
+          )}
+          {data.canSetOwner && !editingPlan && (
+            <button
+              onClick={() => setEditingPlan(true)}
+              className="mt-3 flex min-h-[44px] w-full items-center justify-center rounded-xl border border-paper-line text-sm font-semibold text-accent-deep"
+            >
+              {data.plan?.source === "phone" ? "Change planned quantity" : "Set planned quantity"}
+            </button>
+          )}
+          {editingPlan && (
+            <PlanForm
+              org={org}
+              taskId={a.id}
+              current={data.plan}
+              onCancel={() => setEditingPlan(false)}
+              onSaved={() => {
+                setEditingPlan(false);
+                load();
+              }}
+            />
+          )}
+          {data.planHistory.length > 1 && (
+            <ul className="mt-3 space-y-1 border-t border-paper-line pt-2">
+              {data.planHistory.slice(1).map((h, i) => (
+                <li key={i} className="text-xs text-ink-mid">
+                  Earlier: {h.qty.toLocaleString("en-GB")} {h.unit} — set by {h.setBy}, {when(h.at)}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section className="rounded-2xl border border-paper-line bg-paper-card p-4">
         <p className="text-xs font-semibold uppercase tracking-wide text-ink-mid">Accountable</p>
@@ -168,7 +230,7 @@ function ActivityView({ org, id }: { org: string | null; id: string }) {
         <ul className="space-y-1">
           {data.progress.map((p, i) => (
             <li key={i} className="text-xs text-ink">
-              {p.date}: {p.pct}% · {p.people} people × {p.hoursEach}h <span className="text-ink-mid">— {p.by ?? "unknown"}</span>
+              {p.date}: {p.qty !== null ? `${p.qty} ${data.plan?.unit ?? ""}` : `${p.pct}%`} · {p.people} men × {p.hoursEach}h <span className="text-ink-mid">— {p.by ?? "unknown"}</span>
             </li>
           ))}
         </ul>
@@ -220,6 +282,64 @@ function OwnerForm({
         <button
           onClick={save}
           disabled={busy || !name.trim() || !company.trim()}
+          className="min-h-[48px] rounded-xl bg-accent-deep text-sm font-semibold text-paper disabled:opacity-50"
+        >
+          {busy ? "Saving…" : "Save"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function PlanForm({
+  org, taskId, current, onCancel, onSaved,
+}: {
+  org: string | null;
+  taskId: string;
+  current: { qty: number; unit: string } | null;
+  onCancel: () => void;
+  onSaved: () => void;
+}) {
+  const [qty, setQty] = useState(current ? String(current.qty) : "");
+  const [unit, setUnit] = useState(current?.unit ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setErr(null);
+    const r = await fetch("/api/programme/plan", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ org, taskId, qty: Number(qty), unit }),
+    });
+    const d = (await r.json().catch(() => ({}))) as any;
+    setBusy(false);
+    if (!r.ok) return setErr(d.error ?? "Couldn't save.");
+    onSaved();
+  };
+  const field = "mt-1 min-h-[48px] w-full rounded-xl border border-paper-line bg-paper px-3 text-base text-ink";
+  return (
+    <div className="mt-3 space-y-3 border-t border-paper-line pt-3">
+      <div className="grid grid-cols-3 gap-2">
+        <label className="col-span-2 block text-xs font-semibold text-ink-mid">
+          Planned quantity
+          <input className={field} inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="1200" />
+        </label>
+        <label className="block text-xs font-semibold text-ink-mid">
+          Unit
+          <input className={field} value={unit} onChange={(e) => setUnit(e.target.value)} placeholder="m" list="plan-units" autoComplete="off" />
+          <datalist id="plan-units">
+            {["m", "m²", "m³", "nr", "t", "kg", "lm", "sets", "panels", "modules"].map((u) => <option key={u} value={u} />)}
+          </datalist>
+        </label>
+      </div>
+      <p className="text-[11px] text-ink-mid">Saved with your name and the time. Earlier figures stay in the history. A programme re-import never overwrites it.</p>
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button onClick={onCancel} className="min-h-[48px] rounded-xl border border-paper-line text-sm font-semibold text-ink">Cancel</button>
+        <button
+          onClick={save}
+          disabled={busy || !(Number(qty) > 0) || !unit.trim()}
           className="min-h-[48px] rounded-xl bg-accent-deep text-sm font-semibold text-paper disabled:opacity-50"
         >
           {busy ? "Saving…" : "Save"}

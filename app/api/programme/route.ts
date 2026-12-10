@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { resolveWorkspace } from "@/lib/auth/workspace";
-import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, fetchAll, ownerFromRow, workspaceProject } from "@/lib/programme/server";
+import { CAN_ENTER, CAN_IMPORT, CAN_SET_OWNER, currentPlan, fetchAll, forecastFor, ownerFromRow, workspaceProject } from "@/lib/programme/server";
 import { todayLondon } from "@/lib/programme/dates";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -24,7 +24,7 @@ export async function GET(request: NextRequest) {
   if (!project) return NextResponse.json({ ...base, project: null, settings: {}, imports: [], tasks: [] });
 
   try {
-    const [tasks, calendars, progress, imports, linkCount, owners, notes] = await Promise.all([
+    const [tasks, calendars, progress, imports, linkCount, owners, notes, plans] = await Promise.all([
       fetchAll<any>((a, b) =>
         admin
           .from("programme_tasks")
@@ -41,7 +41,7 @@ export async function GET(request: NextRequest) {
       fetchAll<any>((a, b) =>
         admin
           .from("task_progress")
-          .select("task_id, entry_date, pct_complete, people, hours_each, entered_by_name, created_at")
+          .select("task_id, entry_date, pct_complete, qty_done, people, hours_each, entered_by_name, created_at")
           .eq("project_id", project.id)
           .order("entry_date", { ascending: false })
           .order("created_at", { ascending: false })
@@ -65,7 +65,18 @@ export async function GET(request: NextRequest) {
       fetchAll<any>((a, b) =>
         admin.from("site_notes").select("task_id").eq("org_id", orgId).not("task_id", "is", null).range(a, b),
       ),
+      fetchAll<any>((a, b) =>
+        admin
+          .from("programme_task_plans")
+          .select("task_id, planned_qty, unit, set_by_name, created_at")
+          .eq("project_id", project.id)
+          .order("created_at", { ascending: false })
+          .range(a, b),
+      ),
     ]);
+    const planOf = new Map<string, any>();
+    for (const p of plans) if (!planOf.has(p.task_id)) planOf.set(p.task_id, p);
+    const today = base.today;
     const ownerOf = new Map<string, any>();
     for (const o of owners) if (!ownerOf.has(o.task_id)) ownerOf.set(o.task_id, o);
     const noteCount = new Map<string, number>();
@@ -74,15 +85,21 @@ export async function GET(request: NextRequest) {
     const hpd = new Map<string, number>((calendars.data ?? []).map((c: any) => [c.id, Number(c.hours_per_day)]));
     const latest = new Map<string, any>();
     const entries = new Map<string, number>();
+    const rowsOf = new Map<string, any[]>();
     for (const p of progress) {
       if (!latest.has(p.task_id)) latest.set(p.task_id, p);
       entries.set(p.task_id, (entries.get(p.task_id) ?? 0) + 1);
+      const list = rowsOf.get(p.task_id) ?? [];
+      list.push(p);
+      rowsOf.set(p.task_id, list);
     }
     // Per-company grouping uses the accountable company set per activity
     // (owner.company), worked out by the pages — never this import label.
     const out = tasks.map((t) => {
       const last = latest.get(t.id);
       const sub = t.sub_company ?? null;
+      const plan = currentPlan(t, planOf.get(t.id) ?? null);
+      const forecast = forecastFor(t, plan, rowsOf.get(t.id) ?? [], today);
       return {
         id: t.id,
         code: t.code,
@@ -106,10 +123,13 @@ export async function GET(request: NextRequest) {
         entries: entries.get(t.id) ?? 0,
         owner: ownerOf.has(t.id) ? ownerFromRow(ownerOf.get(t.id)) : null,
         noteCount: noteCount.get(t.id) ?? 0,
+        plan,
+        forecast,
         last: last
           ? {
               date: last.entry_date,
-              pct: Number(last.pct_complete),
+              pct: last.pct_complete === null ? null : Number(last.pct_complete),
+              qty: last.qty_done === null ? null : Number(last.qty_done),
               people: Number(last.people),
               hoursEach: Number(last.hours_each),
               by: last.entered_by_name,

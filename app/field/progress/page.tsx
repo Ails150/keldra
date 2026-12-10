@@ -3,20 +3,23 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { orgQuery } from "../../_live/live-ui";
-import { useProgramme, type ProgrammeTask } from "../../_live/programme-data";
+import { progressPct, useProgramme, type ProgrammeTask } from "../../_live/programme-data";
+import { forecastLine } from "../../_live/forecast-view";
 import { useOrgParam } from "../live-home";
 import { NO_COMPANY, companyCounts, matchesCompany } from "../../_live/programme-groups";
 
 // Phone daily progress: today's tasks first (in progress, or due to be), then
-// the next 7 days, then search. Tap a task → % complete, people, hours → Save.
-// Each save is a new, unchangeable entry with the time and the person's name.
+// the next 7 days, then search. Tap a task → quantity done today (or % complete
+// where the activity has no planned quantity), men, hours → Save. Each save is a
+// new, unchangeable entry with the time and the person's name. Each row shows
+// ahead / behind and extra men needed (slice 2).
 
 const addDays = (iso: string, n: number) => {
   const d = new Date(`${iso}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 };
-const currentPct = (t: ProgrammeTask) => t.last?.pct ?? t.programmePct ?? 0;
+const currentPct = (t: ProgrammeTask) => progressPct(t);
 const isDone = (t: ProgrammeTask) => !!t.actualFinish || currentPct(t) >= 100;
 
 export default function ProgressPage() {
@@ -55,7 +58,13 @@ function Progress({ org }: { org: string | null }) {
     const found = s
       ? tasks.filter((t) => t.code.toLowerCase().includes(s) || t.name.toLowerCase().includes(s)).slice(0, 40)
       : [];
-    return { todayList, next, found, doneToday: tasks.filter((t) => t.last?.date === today).length };
+    const live = tasks.filter((t) => t.forecast.daysAhead !== null && t.forecast.status !== "complete");
+    return {
+      todayList, next, found,
+      doneToday: tasks.filter((t) => t.last?.date === today).length,
+      behind: live.filter((t) => (t.forecast.daysAhead ?? 0) < 0).length,
+      onTrack: live.filter((t) => (t.forecast.daysAhead ?? 0) >= 0).length,
+    };
   }, [data, company, search]);
   const companies = useMemo(() => (data ? companyCounts(data.tasks.filter((t) => !t.isMilestone)) : []), [data]);
 
@@ -67,6 +76,13 @@ function Progress({ org }: { org: string | null }) {
         {data?.project && (
           <p className="text-xs text-ink-mid">
             {data.project.name} · {groups?.doneToday ?? 0} entered today
+            {groups && groups.behind + groups.onTrack > 0 && (
+              <>
+                {" · "}
+                <span className={groups.behind ? "font-semibold text-red-700" : "text-green-700"}>{groups.behind} behind</span>, {groups.onTrack} on track or ahead
+                {company ? ` (${company})` : ""}
+              </>
+            )}
           </p>
         )}
       </header>
@@ -167,6 +183,15 @@ function TaskRow({
             {t.code} · finish {t.plannedFinish ?? "—"}
             {late && <span className="text-red-600"> (past)</span>}
           </p>
+          {(() => {
+            const fl = forecastLine(t.forecast);
+            if (t.forecast.status === "no-data" && !t.plan) return null;
+            return (
+              <p className={`mt-0.5 text-xs font-medium ${fl.tone === "bad" ? "text-red-700" : fl.tone === "good" ? "text-green-700" : "text-ink-mid"}`}>
+                {fl.text}
+              </p>
+            );
+          })()}
           <p className={`mt-0.5 text-xs ${t.owner ? "text-ink" : "font-semibold text-red-600"}`}>
             {t.owner ? `${t.owner.name} · ${t.owner.company}` : "No owner"}
             {t.noteCount > 0 && <span className="font-normal text-ink-mid"> · {t.noteCount} note{t.noteCount === 1 ? "" : "s"}</span>}
@@ -174,6 +199,11 @@ function TaskRow({
         </div>
         <div className="shrink-0 text-right">
           <p className="text-lg font-semibold text-ink">{currentPct(t)}%</p>
+          {t.plan && (
+            <p className="text-[11px] text-ink-mid">
+              {Math.round(t.forecast.doneSoFar * 10) / 10}/{t.plan.qty} {t.plan.unit}
+            </p>
+          )}
           <p className={`text-[11px] ${enteredToday ? "text-accent-deep" : "text-ink-mid"}`}>{enteredToday ? "✓ today" : t.last ? t.last.date : "no entry"}</p>
         </div>
       </button>
@@ -182,7 +212,7 @@ function TaskRow({
           href={`/field/activity${orgQuery(org)}${org ? "&" : "?"}id=${encodeURIComponent(t.id)}`}
           className="mx-4 mb-1 flex min-h-[44px] items-center justify-center rounded-xl border border-paper-line text-sm font-semibold text-accent-deep"
         >
-          {t.owner ? "Owner, notes and history" : "Set the owner · notes"} →
+          {t.owner ? "Forecast, owner, notes" : "Set the owner · forecast · notes"} →
         </Link>
       )}
       {isOpen && canEnter && <EntryForm t={t} org={org} onSaved={() => { setOpen(null); onSaved(); }} />}
@@ -214,11 +244,14 @@ function Stepper({ label, value, set, step }: { label: string; value: number; se
 
 function EntryForm({ t, org, onSaved }: { t: ProgrammeTask; org: string | null; onSaved: () => void }) {
   const start = currentPct(t);
+  const qtyMode = !!t.plan;
   const [pct, setPct] = useState(start);
+  const [qty, setQty] = useState<string>("");
   const [people, setPeople] = useState(t.last?.people ?? t.plannedPeople ?? 0);
   const [hours, setHours] = useState(t.last?.hoursEach ?? t.hoursPerDay ?? 8);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const qtyNum = qty.trim() === "" ? NaN : Number(qty);
 
   const save = async () => {
     setBusy(true);
@@ -227,7 +260,11 @@ function EntryForm({ t, org, onSaved }: { t: ProgrammeTask; org: string | null; 
       const r = await fetch("/api/programme/progress", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ org, taskId: t.id, pct, people, hoursEach: hours }),
+        body: JSON.stringify(
+          qtyMode
+            ? { org, taskId: t.id, qty: qtyNum, people, hoursEach: hours }
+            : { org, taskId: t.id, pct, people, hoursEach: hours },
+        ),
       });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(d.error ?? "Couldn't save.");
@@ -242,34 +279,55 @@ function EntryForm({ t, org, onSaved }: { t: ProgrammeTask; org: string | null; 
     <div className="space-y-4 border-t border-paper-line p-4">
       {t.last && (
         <p className="text-xs text-ink-mid">
-          Last: {t.last.pct}% · {t.last.people} people × {t.last.hoursEach}h on {t.last.date} by {t.last.by ?? "unknown"}
+          Last: {t.last.qty !== null ? `${t.last.qty} ${t.plan?.unit ?? ""}` : `${t.last.pct}%`} · {t.last.people} men × {t.last.hoursEach}h on {t.last.date} by {t.last.by ?? "unknown"}
         </p>
       )}
-      <div>
-        <div className="flex items-baseline justify-between">
-          <p className="text-xs font-semibold text-ink-mid">% complete</p>
-          <p className="text-2xl font-semibold text-ink">{pct}%</p>
+      {qtyMode && t.plan ? (
+        <div>
+          <label className="block text-xs font-semibold text-ink-mid" htmlFor={`qty-${t.id}`}>
+            Quantity done today ({t.plan.unit})
+          </label>
+          <input
+            id={`qty-${t.id}`}
+            inputMode="decimal"
+            className="mt-1 h-14 w-full rounded-xl border border-paper-line bg-paper px-3 text-2xl font-semibold text-ink"
+            placeholder="0"
+            value={qty}
+            onChange={(e) => setQty(e.target.value.replace(/[^0-9.]/g, ""))}
+          />
+          <p className="mt-1 text-xs text-ink-mid">
+            {Math.round(t.forecast.doneSoFar * 10) / 10} of {t.plan.qty} {t.plan.unit} done so far
+            {Number.isFinite(qtyNum) && qtyNum > 0 ? ` → ${Math.round((t.forecast.doneSoFar + qtyNum) * 10) / 10} with today's` : ""}.
+          </p>
         </div>
-        <input type="range" min={0} max={100} step={1} value={pct} onChange={(e) => setPct(+e.target.value)} className="mt-2 w-full accent-[var(--color-accent-deep)]" />
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {[5, 10, 25].map((n) => (
-            <button key={n} className="min-h-[40px] rounded-xl border border-paper-line text-sm font-semibold text-ink" onClick={() => setPct(Math.min(100, pct + n))}>
-              +{n}
-            </button>
-          ))}
-          <button className="min-h-[40px] rounded-xl border border-paper-line text-sm font-semibold text-ink" onClick={() => setPct(100)}>Done</button>
+      ) : (
+        <div>
+          <div className="flex items-baseline justify-between">
+            <p className="text-xs font-semibold text-ink-mid">% complete</p>
+            <p className="text-2xl font-semibold text-ink">{pct}%</p>
+          </div>
+          <input type="range" min={0} max={100} step={1} value={pct} onChange={(e) => setPct(+e.target.value)} className="mt-2 w-full accent-[var(--color-accent-deep)]" />
+          <div className="mt-2 grid grid-cols-4 gap-2">
+            {[5, 10, 25].map((n) => (
+              <button key={n} className="min-h-[40px] rounded-xl border border-paper-line text-sm font-semibold text-ink" onClick={() => setPct(Math.min(100, pct + n))}>
+                +{n}
+              </button>
+            ))}
+            <button className="min-h-[40px] rounded-xl border border-paper-line text-sm font-semibold text-ink" onClick={() => setPct(100)}>Done</button>
+          </div>
+          {pct < start && <p className="mt-1 text-xs text-amber-700">Lower than the last entry ({start}%).</p>}
+          <p className="mt-1 text-xs text-ink-mid">No planned quantity on this activity, so it uses % complete. Set one on the activity screen to enter quantities.</p>
         </div>
-        {pct < start && <p className="mt-1 text-xs text-amber-700">Lower than the last entry ({start}%).</p>}
-      </div>
+      )}
       <div className="grid grid-cols-2 gap-3">
-        <Stepper label="People on site" value={people} set={setPeople} step={1} />
+        <Stepper label="Men on it" value={people} set={setPeople} step={1} />
         <Stepper label="Hours each" value={hours} set={(n) => setHours(Math.min(24, n))} step={0.5} />
       </div>
       {err && <p className="text-sm text-red-600">{err}</p>}
       <button
         className="flex min-h-[52px] w-full items-center justify-center rounded-2xl bg-accent-deep text-base font-semibold text-paper disabled:opacity-50"
         onClick={save}
-        disabled={busy}
+        disabled={busy || (qtyMode && !(Number.isFinite(qtyNum) && qtyNum >= 0))}
       >
         {busy ? "Saving…" : "Save"}
       </button>
