@@ -102,13 +102,14 @@ export default function OrgConfigEditor() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ orgId: selected, config }),
     });
-    const data = (await res.json().catch(() => ({}))) as { error?: string };
+    const data = (await res.json().catch(() => ({}))) as { error?: string; config?: OrgConfig };
     if (!res.ok) {
       setError(data.error ?? "Couldn't save.");
       return;
     }
-    setStatus("Saved.");
-    setOrgs((cur) => cur.map((o) => (o.id === selected ? { ...o, config } : o)));
+    setStatus("Saved. Only the fields on this screen were changed.");
+    // Keep the workspace's full settings (the server merged; it returns the result).
+    setOrgs((cur) => cur.map((o) => (o.id === selected ? { ...o, config: data.config ?? { ...(o.config ?? {}), ...config } } : o)));
   }
 
   const chase = ((orgs.find((o) => o.id === selected)?.config ?? {}) as { holdup_chase?: { enabled?: boolean; emails?: boolean; emails_history?: { on: boolean; by: string; at: string }[] } }).holdup_chase ?? {};

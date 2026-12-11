@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionState } from "@/lib/auth/profile";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { mergeShownFields } from "@/lib/org/config-merge";
 
 // Superadmin config surface: read every org's calibration, and save one org's.
 // "Client calibration is data entry, not code."
@@ -53,17 +54,25 @@ export async function PUT(request: NextRequest) {
     return NextResponse.json({ error: "Config must be an object." }, { status: 400 });
   }
 
+  // Change only the fields this screen shows. Everything else in the
+  // workspace's settings (forwarding senders, email switches, chase settings,
+  // self-serve setup, …) is kept exactly as it is.
   const admin = createAdminClient();
-  const { error } = await admin.from("org_config").upsert(
-    {
-      org_id: body.orgId,
-      config: body.config,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "org_id" },
-  );
+  const { data: row, error: readErr } = await admin
+    .from("org_config")
+    .select("config")
+    .eq("org_id", body.orgId)
+    .maybeSingle<{ config: Record<string, unknown> | null }>();
+  if (readErr) {
+    return NextResponse.json({ error: `Couldn't read the current settings, so nothing was saved: ${readErr.message}` }, { status: 500 });
+  }
+  const merged = mergeShownFields(row?.config, body.config as Record<string, unknown>);
+  const now = new Date().toISOString();
+  const { error } = row
+    ? await admin.from("org_config").update({ config: merged, updated_at: now }).eq("org_id", body.orgId)
+    : await admin.from("org_config").insert({ org_id: body.orgId, config: merged, updated_at: now });
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
-  return NextResponse.json({ ok: true });
+  return NextResponse.json({ ok: true, config: merged });
 }

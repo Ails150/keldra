@@ -95,8 +95,11 @@ export async function patchOrgConfig(
   orgId: string,
   patch: (cfg: SelfServeConfig) => SelfServeConfig,
 ): Promise<string | null> {
-  const cfg = (await getOrgConfig(admin, orgId)) as SelfServeConfig;
-  return writeConfig(admin, orgId, patch(cfg));
+  // Read strictly: if the current settings can't be read, write nothing (a
+  // failed read must never be mistaken for empty settings and wipe them).
+  const { data, error } = await admin.from("org_config").select("config").eq("org_id", orgId).maybeSingle<{ config: SelfServeConfig | null }>();
+  if (error) return `Couldn't read the current settings, so nothing was changed: ${error.message}`;
+  return writeConfig(admin, orgId, patch((data?.config ?? {}) as SelfServeConfig));
 }
 
 export async function setupNeeded(admin: Admin, orgId: string): Promise<boolean> {

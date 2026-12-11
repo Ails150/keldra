@@ -1,3 +1,47 @@
+-- ===== KELDRA-PROD GUARD: keep this as the first statement of every Keldra SQL file =====
+-- Stops the whole script with "WRONG PROJECT: this is not keldra-prod" unless it is
+-- running in keldra-prod (fmeixgnxkcapxyhrjhvm). Nothing after it runs anywhere else.
+-- The first time it runs in keldra-prod it leaves a marker (public.keldra_environment)
+-- that later runs check directly; until then it recognises keldra-prod by data only
+-- keldra-prod holds (MKE Energy's forwarding address and its loaded programme).
+do $guard$
+declare
+  is_prod boolean := false;
+begin
+  if to_regclass('public.keldra_environment') is not null then
+    if not exists (select 1 from public.keldra_environment where ref = 'fmeixgnxkcapxyhrjhvm') then
+      raise exception 'WRONG PROJECT: this is not keldra-prod';
+    end if;
+    return;
+  end if;
+  if to_regclass('public.organisations') is null or to_regclass('public.programme_tasks') is null
+     or not exists (select 1 from information_schema.columns
+                     where table_schema = 'public' and table_name = 'organisations' and column_name = 'inbound_alias') then
+    raise exception 'WRONG PROJECT: this is not keldra-prod';
+  end if;
+  execute $q$
+    select exists (select 1 from public.organisations
+                    where id = '13c6609b-393b-4f73-a34d-3df81e769c84' and inbound_alias = 'mke')
+       and exists (select 1 from public.programme_tasks
+                    where project_id = 'ef9083e4-db10-423b-908a-078ee96e5b63')
+  $q$ into is_prod;
+  if not is_prod then
+    raise exception 'WRONG PROJECT: this is not keldra-prod';
+  end if;
+  execute $q$
+    create table public.keldra_environment (
+      ref        text primary key check (ref = 'fmeixgnxkcapxyhrjhvm'),
+      name       text not null,
+      created_at timestamptz not null default now()
+    )
+  $q$;
+  execute $q$ insert into public.keldra_environment (ref, name) values ('fmeixgnxkcapxyhrjhvm', 'keldra-prod') $q$;
+  execute $q$ revoke all on public.keldra_environment from anon, authenticated $q$;
+  execute $q$ alter table public.keldra_environment enable row level security $q$;
+end
+$guard$;
+-- ===== end of guard =====
+
 -- Slice 3. Section 1 of the slice's one SQL file: the workspace company list
 -- becomes an append-only table, protected like the other records.
 -- (Further slice 3 sections are added below before release.)
@@ -268,7 +312,7 @@ notify pgrst, 'reload schema';
 --   key_test true, corrections_table 1, corrections_guard 1, correction_function 1,
 --   reversals_table 1, reversals_guard 1, reversal_function 1,
 --   blocker_activity_column 1, tag_activity_column 1, one_tag_per_activity 1,
---   copied_rows 0, correction_rows 0, reversal_rows 0, ardmac_rows 0
+--   copied_rows 0, correction_rows 0, reversal_rows 0, ardmac_rows 0, keldra_prod_marker 1
 select
   (select count(*) from information_schema.tables where table_schema = 'public' and table_name = 'workspace_companies') as companies_table,
   (select count(*) from pg_trigger where tgname = 'workspace_companies_guard_trg' and tgenabled = 'O') as companies_guard,
@@ -290,4 +334,5 @@ select
   (select count(*) from public.workspace_company_corrections) as correction_rows,
   (select count(*) from public.workspace_company_correction_reversals) as reversal_rows,
   (select count(*) from public.workspace_companies w join public.organisations o on o.id = w.org_id
-     where o.name ilike '%ardmac%') as ardmac_rows;
+     where o.name ilike '%ardmac%') as ardmac_rows,
+  (select count(*) from public.keldra_environment where ref = 'fmeixgnxkcapxyhrjhvm') as keldra_prod_marker;

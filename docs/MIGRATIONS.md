@@ -4,8 +4,15 @@ Keldra has no `supabase/migrations` directory: migrations are `supabase-*.sql`
 files applied by hand in the Supabase SQL editor. This file is the ordered list,
 because "run them in order" is otherwise unanswerable once there are two dozen.
 
-**Every migration goes to `keldra-dev` first, then `keldra-prod`.** See
-RUNBOOK.md §4. All files are idempotent and safe to re-run.
+**There is no `keldra-dev`** (never created; see docs/audit/REPORT.md), so
+migrations run straight in `keldra-prod` (`fmeixgnxkcapxyhrjhvm`). All files are
+idempotent and safe to re-run.
+
+**Every SQL file starts with the keldra-prod guard** (`docs/sql-guard.sql`,
+copied verbatim as the first statement). Run anywhere else, the whole script
+stops with "WRONG PROJECT: this is not keldra-prod" before anything changes.
+The release gate refuses a branch whose new or changed SQL files lack it. (Added
+11 Dec 2026 after three migrations ran in the wrong project.)
 
 Order below is the order the files were added to git, which matches their
 dependency order. Where two files share a date, the dependency is noted.
